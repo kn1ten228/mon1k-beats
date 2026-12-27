@@ -21,6 +21,7 @@ TRACK_COLORS = {
     "clap": (200, 132, 242),
     "hat": (118, 218, 218),
     "open_hat": (88, 168, 200),
+    "perc": (170, 196, 138),
 }
 
 SECTION_COLORS = {

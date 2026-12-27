@@ -14,7 +14,7 @@ TPQ = 480                 # тиков на четверть
 STEP_TICKS = TPQ // 4     # 120 тиков на 16-ю
 
 # Порядок дорожек в MIDI → короткое латинское имя трека (безопасно для любых ОС/FL)
-TRACK_ORDER = ("melody", "chords", "bass", "kick", "snare", "clap", "hat", "open_hat")
+TRACK_ORDER = ("melody", "chords", "bass", "kick", "snare", "clap", "hat", "open_hat", "perc")
 EN_TRACK_NAMES = {
     "melody": "Melody",
     "chords": "Chords",
@@ -24,6 +24,7 @@ EN_TRACK_NAMES = {
     "clap": "Clap",
     "hat": "Hat",
     "open_hat": "Open Hat",
+    "perc": "Perc",
 }
 
 FL_README = """mon1k beats — проект для FL Studio

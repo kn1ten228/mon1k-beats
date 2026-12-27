@@ -11,6 +11,7 @@ import asyncio
 import html
 import json
 import logging
+import random
 import shutil
 import tempfile
 from pathlib import Path
@@ -19,6 +20,7 @@ import arrangement
 import beats
 import db
 import fl_project
+import samplebank
 from config import Settings, load_config
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
@@ -144,6 +146,7 @@ def _result_kb(has_sections: bool) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="🐢 −5 BPM", callback_data="ed:bpm-"),
             InlineKeyboardButton(text="⏩ +5 BPM", callback_data="ed:bpm+"),
         ],
+        [InlineKeyboardButton(text="🎛 Заменить семпл", callback_data="ed:swapmenu")],
         [InlineKeyboardButton(text="🎼 Структура (куплет/припев)", callback_data="ed:struct")],
         [
             InlineKeyboardButton(text="➖ 8 сек", callback_data="ed:len-"),
@@ -153,6 +156,46 @@ def _result_kb(has_sections: bool) -> InlineKeyboardMarkup:
     ]
     if has_sections:
         rows.append([InlineKeyboardButton(text="✂️ Разрезать на секции", callback_data="ed:split")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+# Дорожки, у которых можно заменить семпл: ключ → подпись на кнопке
+SWAP_LABELS: tuple[tuple[str, str], ...] = (
+    ("kick", "🥁 Кик"),
+    ("snare", "🥁 Снейр"),
+    ("clap", "👏 Клэп"),
+    ("hat", "🎩 Хэт"),
+    ("openhat", "🎩 Опен-хэт"),
+    ("perc", "🪘 Перкуссия"),
+    ("piano", "🎹 Пианино"),
+    ("guitar", "🎸 Гитара"),
+    ("bass", "🎚 Бас"),
+)
+
+
+def _swap_kb(project: dict) -> InlineKeyboardMarkup:
+    """Меню «Заменить семпл»: кнопка на каждую звучащую дорожку, рядом — вариант/всего."""
+    picks = project.get("picks") or {}
+    rows: list[list[InlineKeyboardButton]] = []
+    row: list[InlineKeyboardButton] = []
+    for key, label in SWAP_LABELS:
+        if picks and key not in picks:
+            continue  # этой дорожки в бите нет (например, бас синтезируется)
+        n = samplebank.swap_count(key)
+        try:
+            cur = int(picks.get(key, 0)) % n
+        except (TypeError, ValueError):
+            cur = 0
+        row.append(InlineKeyboardButton(
+            text=f"{label} {cur + 1}/{n}" if n > 1 else label,
+            callback_data=f"ed:swap:{key}",
+        ))
+        if len(row) == 2:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="ed:menu")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -189,6 +232,7 @@ async def _render_and_send(uid: int, project: dict, message: Message, prefix: st
             structure=structure,
             bpm=project.get("bpm"),
             seed=project.get("seed"),
+            picks=project.get("picks"),
         )
         audio = beat_path.read_bytes()
         png_bytes = b""
@@ -209,6 +253,8 @@ async def _render_and_send(uid: int, project: dict, message: Message, prefix: st
         shutil.rmtree(tmpdir, ignore_errors=True)
 
     project["bpm"] = info.bpm
+    if info.picks:
+        project["picks"] = dict(info.picks)
     _save_project(uid, project)
     try:
         await message.answer_audio(
@@ -244,6 +290,7 @@ async def _send_fl_project(callback: CallbackQuery, project: dict) -> None:
             structure=structure,
             bpm=project.get("bpm"),
             seed=project.get("seed"),
+            picks=project.get("picks"),
         )
         png_bytes: bytes | None
         try:
@@ -286,6 +333,7 @@ async def _split_sections(callback: CallbackQuery, project: dict) -> None:
             structure=structure,
             bpm=project.get("bpm"),
             seed=project.get("seed"),
+            picks=project.get("picks"),
         )
         for i, (name, start_s, end_s) in enumerate(info.sections, 1):
             part = tmpdir / f"part_{i}.mp3"
@@ -323,6 +371,8 @@ async def _send_help(message: Message) -> None:
         f"Жанры: {GENRES_LIST}.\n"
         "Пример: «тёплый лоу-фай бит, мягкое пианино, 85 bpm».\n\n"
         "После трека под ним есть кнопки доработки: 🔁 ещё вариант, ⏩/🐢 темп, "
+        "🎛 заменить семпл (кик, снейр, хэт, бас, пианино, гитара… — меняется только "
+        "выбранная дорожка, ритм остаётся прежним), "
         "🎼 структура (куплет–припев, интро–припев–аутро…), ➕/➖ длина, "
         "✂️ разрез на секции, чтобы припев/куплет пришли отдельными файлами.\n"
         "Под каждым битом приходит картинка-раскладка (дорожки, ноты, секции), а кнопка "
@@ -441,7 +491,7 @@ async def on_desc_bit(message: Message, state: FSMContext) -> None:
     await message.answer("⏳ Собираю бит…", reply_markup=MAIN_MENU)
     project = {
         "prompt": prompt,
-        "seed": beats.prompt_seed(prompt),
+        "seed": random.getrandbits(31),
         "bpm": None,
         "structure": None,
         "length_s": length_s,
@@ -511,6 +561,7 @@ async def on_vocal(message: Message, state: FSMContext) -> None:
             vocal_path,
             out_path,
             vocal_limit_s=settings.max_vocal_s,
+            beat_bpm=info.bpm,
         )
         mix_bytes = out_path.read_bytes()
         png_bytes = b""
@@ -555,13 +606,40 @@ async def on_edit(callback: CallbackQuery, state: FSMContext) -> None:
         await callback.message.edit_reply_markup(reply_markup=_structure_kb())
         await callback.answer()
         return
+    if action == "swapmenu":
+        await callback.message.edit_reply_markup(reply_markup=_swap_kb(project))
+        await callback.answer("Выберите дорожку — семпл заменится только у неё.")
+        return
     if action == "menu":
         await callback.message.edit_reply_markup(reply_markup=_result_kb(bool(project.get("structure"))))
         await callback.answer()
         return
 
+    if action.startswith("swap:"):
+        key = action.split(":", 1)[1]
+        labels = dict(SWAP_LABELS)
+        if key not in labels:
+            await callback.answer()
+            return
+        n = samplebank.swap_count(key)
+        if n <= 1:
+            await callback.answer("Для этой дорожки других семплов нет.", show_alert=True)
+            return
+        picks = dict(project.get("picks") or {})
+        try:
+            cur = int(picks.get(key, 0)) % n
+        except (TypeError, ValueError):
+            cur = 0
+        picks[key] = (cur + 1) % n
+        project["picks"] = picks
+        _save_project(uid, project)
+        await callback.answer(f"{labels[key]}: семпл {picks[key] + 1}/{n}")
+        await _render_and_send(uid, project, callback.message, prefix="🎛")
+        return
+
     if action == "variant":
         project["seed"] = int(project.get("seed") or 0) + 1
+        project.pop("picks", None)  # новый вариант — заново случайные семплы
     elif action in ("bpm+", "bpm-"):
         cur = int(project.get("bpm") or 100)
         project["bpm"] = min(200, cur + 5) if action == "bpm+" else max(60, cur - 5)
