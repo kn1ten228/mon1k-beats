@@ -70,6 +70,12 @@ BASS_PATTERNS: dict[str, tuple[tuple[int, ...], ...]] = {
     "acid": (tuple(range(16)),),
     "walk": ((0, 4, 8, 12),),
     "funk": ((0, 3, 6, 10, 13), (0, 2, 6, 9, 12), (0, 3, 6, 10), (0, 6, 8, 11, 14)),
+    "rock": (
+        (0, 2, 4, 6, 8, 10, 12, 14),
+        (0, 2, 4, 6, 8, 10, 12, 14, 15),
+        (0, 4, 6, 8, 12, 14),
+        (0, 2, 4, 8, 10, 12, 14),
+    ),
 }
 
 # Варианты мелодических контуров (индексы нот аккорда; -1 = пауза)
@@ -181,6 +187,74 @@ DRUM_VARIANTS: dict[str, tuple[dict, ...]] = {
         {"kick": ((0, 8, 11), (0, 6, 10)), "snare": (4, 12), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (14,), "clap": ()},
         {"kick": ((0, 3, 8, 10), (0, 8)), "snare": (4, 12), "hat": (0, 4, 8, 12), "open_hat": (), "clap": ()},
     ),
+    "cute_rock": (
+        {"kick": ((0, 8, 14), (0, 8, 11)), "snare": (4, 12), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (), "clap": ()},
+        {"kick": ((0, 4, 8, 12),), "snare": (4, 12), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (14,), "clap": ()},
+        {"kick": ((0, 6, 8, 14),), "snare": (4, 12), "hat": (0, 4, 8, 12), "open_hat": (6,), "clap": ()},
+    ),
+    "rock": (
+        {"kick": ((0, 8),), "snare": (4, 12), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (), "clap": ()},
+        {"kick": ((0, 6, 8, 14),), "snare": (4, 12), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (14,), "clap": ()},
+        {"kick": ((0, 8, 11),), "snare": (4, 12), "hat": (0, 4, 8, 12), "open_hat": (), "clap": ()},
+    ),
+    "punk": (
+        {"kick": ((0, 4, 8, 12),), "snare": (4, 12), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (), "clap": ()},
+        {"kick": ((0, 2, 4, 8, 10, 12),), "snare": (4, 12), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (14,), "clap": ()},
+    ),
+    "metal": (
+        {"kick": ((0, 2, 4, 6, 8, 10, 12, 14),), "snare": (4, 12), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (14,), "clap": ()},
+        {"kick": ((0, 2, 4, 6, 8, 10, 12, 13, 14, 15),), "snare": (4, 12), "hat": (0, 4, 8, 12), "open_hat": (), "clap": ()},
+        {"kick": ((0, 3, 6, 8, 11, 14),), "snare": (4, 12), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (), "clap": ()},
+    ),
+    "disco": (
+        {"kick": (0, 4, 8, 12), "snare": (), "hat": (0, 4, 8, 12), "open_hat": (2, 6, 10, 14), "clap": (4, 12)},
+        {"kick": (0, 4, 8, 12), "snare": (12,), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (2, 6, 10, 14), "clap": (4, 12)},
+    ),
+    "funk": (
+        {"kick": ((0, 6, 8, 10),), "snare": (4, 12), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (), "clap": ()},
+        {"kick": ((0, 3, 6, 8, 10, 13),), "snare": (4, 12), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (14,), "clap": ()},
+        {"kick": ((0, 6, 8, 11, 14),), "snare": (4, 12), "hat": (0, 4, 8, 12), "open_hat": (), "clap": ()},
+    ),
+    "synthwave": (
+        {"kick": (0, 8), "snare": (4, 12), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (14,), "clap": ()},
+        {"kick": (0, 4, 8, 12), "snare": (4, 12), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (), "clap": (4, 12)},
+    ),
+    "country": (
+        {"kick": ((0, 8),), "snare": (4, 12), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (), "clap": ()},
+        {"kick": ((0, 4, 8, 12),), "snare": (4, 12), "hat": (0, 4, 8, 12), "open_hat": (), "clap": ()},
+    ),
+    "blues": (
+        {"kick": ((0, 8),), "snare": (4, 12), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (), "clap": ()},
+        {"kick": ((0, 6, 8),), "snare": (4, 12), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (), "clap": ()},
+    ),
+    "bossanova": (
+        {"kick": ((0, 6, 8),), "snare": (4, 12), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (), "clap": ()},
+        {"kick": ((0, 8),), "snare": (4, 12), "hat": (0, 4, 8, 12), "open_hat": (6, 14), "clap": ()},
+    ),
+    "reggae": (
+        {"kick": (8,), "snare": (8,), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (), "clap": ()},
+        {"kick": (0, 8), "snare": (8,), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (14,), "clap": ()},
+    ),
+    "citypop": (
+        {"kick": ((0, 6, 8, 14),), "snare": (4, 12), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (), "clap": ()},
+        {"kick": ((0, 8, 10),), "snare": (4, 12), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (14,), "clap": ()},
+    ),
+    "afro": (
+        {"kick": ((0, 6, 10, 14),), "snare": (), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (), "clap": (2, 6, 10, 14)},
+        {"kick": ((0, 3, 8, 11, 14),), "snare": (6,), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (), "clap": (4, 12)},
+    ),
+    "drill": (
+        {"kick": (0, 3, 6, 10), "snare": (8,), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (), "clap": (8,)},
+        {"kick": (0, 7, 10), "snare": (8,), "hat": (0, 1, 2, 4, 6, 8, 9, 10, 12, 14), "open_hat": (14,), "clap": (8,)},
+    ),
+    "hyperpop": (
+        {"kick": ((0, 4, 8, 12),), "snare": (4, 12), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (2, 6, 10, 14), "clap": (4, 12)},
+        {"kick": ((0, 6, 10, 14),), "snare": (), "hat": tuple(range(16)), "open_hat": (), "clap": (4, 12)},
+    ),
+    "shanson": (
+        {"kick": ((0, 8),), "snare": (4, 12), "hat": (0, 2, 4, 6, 8, 10, 12, 14), "open_hat": (), "clap": ()},
+        {"kick": ((0, 8),), "snare": (4, 12), "hat": (0, 4, 8, 12), "open_hat": (14,), "clap": ()},
+    ),
 }
 
 # Наборы прогрессий для жанров со своей «фирменной» гармоникой
@@ -209,7 +283,23 @@ PROG_SETS: dict[str, tuple] = {
         ((0, "maj7"), (9, "min7"), (2, "min7"), (7, "dom7")),
         ((0, "sus4"), (0, "min7"), (8, "maj7"), (10, "maj7")),
     ),
+    "blues": (
+        # 12-тактовый блюз: I7 — IV7 — V7
+        ((0, "dom7"), (0, "dom7"), (5, "dom7"), (5, "dom7"), (7, "dom7"), (7, "dom7"),
+         (0, "dom7"), (0, "dom7"), (5, "dom7"), (7, "dom7"), (0, "dom7"), (5, "dom7")),
+        ((0, "dom7"), (5, "dom7"), (0, "dom7"), (7, "dom7")),
+    ),
 }
+
+# Жанры, у которых аккордовый инструмент и мелодия чередуются между вариантами
+# (у рока/кантри/синти-вейва инструмент остаётся тем, что задуман)
+TOGGLE_CHORDS = frozenset((
+    "lofi", "boombap", "trap", "phonk", "house", "techno", "dnb",
+    "reggaeton", "jazz", "ambient", "pop", "rnb",
+))
+TOGGLE_MELODY = frozenset((
+    "lofi", "house", "techno", "reggaeton", "pop", "trap", "phonk", "ambient", "rnb",
+))
 
 # Чем можно заменить аккордовый инструмент, если в описании не указан конкретный
 CHORD_ALTS: dict[str, tuple[str, ...]] = {
@@ -322,6 +412,118 @@ GENRES: dict[str, Genre] = {
         bass="sub", chords="keys", melody="bell",
         vinyl=False, prog=MINOR_PROG, chord_bars=1,
     ),
+    "cute_rock": Genre(
+        "кьют-рок", 132, 0.0,
+        kick=((0, 8, 14), (0, 8, 11)), snare=(4, 12),
+        hat=(0, 2, 4, 6, 8, 10, 12, 14), open_hat=(), clap=(),
+        bass="rock", chords="pluck", melody="pluck",
+        vinyl=False, prog=MAJOR_PROG, chord_bars=1,
+    ),
+    "rock": Genre(
+        "рок", 122, 0.0,
+        kick=((0, 8), (0, 6, 8, 14)), snare=(4, 12),
+        hat=(0, 2, 4, 6, 8, 10, 12, 14), open_hat=(), clap=(),
+        bass="rock", chords="pluck", melody="pluck",
+        vinyl=False, prog=MINOR_PROG, chord_bars=1,
+    ),
+    "punk": Genre(
+        "панк", 168, 0.0,
+        kick=(0, 4, 8, 12), snare=(4, 12),
+        hat=(0, 2, 4, 6, 8, 10, 12, 14), open_hat=(), clap=(),
+        bass="rock", chords="pluck", melody="pluck",
+        vinyl=False, prog=MINOR_PROG, chord_bars=1,
+    ),
+    "metal": Genre(
+        "метал", 150, 0.0,
+        kick=(0, 2, 4, 6, 8, 10, 12, 14), snare=(4, 12),
+        hat=(0, 2, 4, 6, 8, 10, 12, 14), open_hat=(14,), clap=(),
+        bass="rock", chords="pluck", melody="pluck",
+        vinyl=False, prog=MINOR_PROG, chord_bars=1,
+    ),
+    "disco": Genre(
+        "диско", 122, 0.0,
+        kick=(0, 4, 8, 12), snare=(), hat=(0, 4, 8, 12),
+        open_hat=(2, 6, 10, 14), clap=(4, 12),
+        bass="house", chords="keys", melody="pluck",
+        vinyl=False, prog=MINOR_PROG, chord_bars=1,
+    ),
+    "funk": Genre(
+        "фанк", 108, 0.12,
+        kick=((0, 6, 8, 10), (0, 3, 6, 8, 10)), snare=(4, 12),
+        hat=(0, 2, 4, 6, 8, 10, 12, 14), open_hat=(), clap=(),
+        bass="funk", chords="keys", melody="pluck",
+        vinyl=False, prog=MINOR_PROG, chord_bars=1,
+    ),
+    "synthwave": Genre(
+        "синти-вейв", 104, 0.0,
+        kick=(0, 8), snare=(4, 12),
+        hat=(0, 2, 4, 6, 8, 10, 12, 14), open_hat=(14,), clap=(),
+        bass="house", chords="pad", melody="lead",
+        vinyl=False, prog=MINOR_PROG, chord_bars=1,
+    ),
+    "country": Genre(
+        "кантри / фолк", 96, 0.08,
+        kick=(0, 8), snare=(4, 12),
+        hat=(0, 2, 4, 6, 8, 10, 12, 14), open_hat=(), clap=(),
+        bass="walk", chords="pluck", melody="pluck",
+        vinyl=False, prog=MAJOR_PROG, chord_bars=1,
+    ),
+    "blues": Genre(
+        "блюз", 88, 0.28,
+        kick=(0, 8), snare=(4, 12),
+        hat=(0, 2, 4, 6, 8, 10, 12, 14), open_hat=(), clap=(),
+        bass="walk", chords="keys", melody="pluck",
+        vinyl=False, prog=((0, "dom7"), (5, "dom7"), (0, "dom7"), (7, "dom7")), chord_bars=1,
+    ),
+    "bossanova": Genre(
+        "босса-нова", 92, 0.15,
+        kick=(0, 6, 8), snare=(4, 12),
+        hat=(0, 2, 4, 6, 8, 10, 12, 14), open_hat=(), clap=(),
+        bass="walk", chords="keys", melody="pluck",
+        vinyl=False, prog=MAJOR_PROG, chord_bars=1,
+    ),
+    "reggae": Genre(
+        "регги", 80, 0.10,
+        kick=(8,), snare=(8,), hat=(0, 2, 4, 6, 8, 10, 12, 14),
+        open_hat=(), clap=(),
+        bass="sub", chords="pluck", melody="pluck",
+        vinyl=False, prog=MINOR_PROG, chord_bars=1,
+    ),
+    "citypop": Genre(
+        "сити-поп", 112, 0.05,
+        kick=((0, 6, 8, 14),), snare=(4, 12),
+        hat=(0, 2, 4, 6, 8, 10, 12, 14), open_hat=(), clap=(),
+        bass="funk", chords="keys", melody="pluck",
+        vinyl=False, prog=MAJOR_PROG, chord_bars=1,
+    ),
+    "afro": Genre(
+        "афро-битс", 105, 0.10,
+        kick=(0, 6, 10, 14), snare=(),
+        hat=(0, 2, 4, 6, 8, 10, 12, 14), open_hat=(), clap=(2, 6, 10, 14),
+        bass="funk", chords="keys", melody="pluck",
+        vinyl=False, prog=MINOR_PROG, chord_bars=1,
+    ),
+    "drill": Genre(
+        "дрилл", 140, 0.0,
+        kick=(0, 3, 6, 10), snare=(8,),
+        hat=(0, 2, 4, 6, 8, 10, 12, 14), open_hat=(), clap=(8,),
+        bass="808", chords="pad", melody="bell",
+        vinyl=False, prog=((0, "min"), (8, "maj"), (10, "maj"), (7, "min")), chord_bars=1,
+    ),
+    "hyperpop": Genre(
+        "гиперпоп", 160, 0.0,
+        kick=(0, 4, 8, 12), snare=(4, 12),
+        hat=(0, 2, 4, 6, 8, 10, 12, 14), open_hat=(2, 6, 10, 14), clap=(4, 12),
+        bass="house", chords="keys", melody="bell",
+        vinyl=False, prog=MAJOR_PROG, chord_bars=1,
+    ),
+    "shanson": Genre(
+        "шансон", 100, 0.10,
+        kick=(0, 8), snare=(4, 12),
+        hat=(0, 2, 4, 6, 8, 10, 12, 14), open_hat=(), clap=(),
+        bass="walk", chords="pluck", melody="pluck",
+        vinyl=False, prog=MINOR_PROG, chord_bars=1,
+    ),
 }
 
 GENRE_KEYWORDS: dict[str, tuple[str, ...]] = {
@@ -337,6 +539,26 @@ GENRE_KEYWORDS: dict[str, tuple[str, ...]] = {
     "rnb": ("r&b", "rnb", "ар-н-би", "соул", "soul", "нео-соул", "neo soul"),
     "pop": ("поп", "pop"),
     "boombap": ("хип-хоп", "хип хоп", "hip-hop", "hip hop", "бум-бэп", "boombap", "boom bap", "олдскул", "old school"),
+    # --- новые жанры
+    "cute_rock": ("кьют-рок", "кьют рок", "кьютрок", "кьют", "cute rock", "cute-rock", "cute",
+                  "поп-рок", "поп рок", "pop rock", "поп-панк", "поп панк", "pop punk", "поппанк"),
+    "rock": ("рок-н-ролл", "рок н ролл", "хард-рок", "хард рок", "hard rock", "рок", "rock", "гаражный рок", "garage rock"),
+    "punk": ("панк", "punk", "гранж", "grunge", "скейт-панк", "skate punk"),
+    "metal": ("метал", "metal", "хэви-метал", "хеви-метал", "heavy metal", "металл", "металкор", "metalcore", "трэш-метал", "thrash"),
+    "disco": ("диско", "disco", "ну-диско", "nu disco", "итало-диско", "italo", "бооги", "boogie"),
+    "funk": ("фанк", "funk", "фанки"),
+    "synthwave": ("синти-вейв", "синти вейв", "синтвейв", "synthwave", "retrowave", "ретро-вейв",
+                  "ретро вейв", "synth-pop", "синти-поп", "vaporwave", "вапорвейв", "вейпорвейв",
+                  "80-е", "80е", "80-х", "80х", "ретро", "retro"),
+    "country": ("кантри", "country", "фолк", "folk", "вестерн", "western", "банджо", "banjo", "американа", "americana"),
+    "blues": ("блюз", "blues", "буги-вуги", "boogie woogie", "ритм-н-блюз"),
+    "bossanova": ("босса-нова", "босса нова", "bossa nova", "bossanova", "самба", "samba", "сальса", "salsa", "мамба", "mambo"),
+    "reggae": ("регги", "реггей", "reggae", "даб", "dub", "рагга", "ragga", "ska"),
+    "citypop": ("сити-поп", "сити поп", "city pop", "citypop"),
+    "afro": ("афро-битс", "афробитс", "афробит", "afrobeats", "afrobeat", "афро", "afro", "ампиано", "amapiano"),
+    "drill": ("дрилл", "drill"),
+    "hyperpop": ("гиперпоп", "hyperpop", "глитч", "glitch"),
+    "shanson": ("шансон", "chanson", "блатн", "дворов"),
 }
 
 
@@ -407,9 +629,10 @@ def prompt_seed(prompt: str) -> int:
 def _pick_genre(text: str) -> str:
     scores: dict[str, int] = {}
     for key, words in GENRE_KEYWORDS.items():
-        hits = sum(1 for w in words if w in text)
-        if hits:
-            scores[key] = hits
+        matched = [w for w in words if w in text]
+        if matched:
+            # точнее совпало слово — тем выше счёт: «кьют рок» важнее, чем «рок»
+            scores[key] = sum(len(w) for w in matched)
     if not scores:
         return "boombap"
     return max(scores, key=lambda k: (scores[k], -len(GENRE_KEYWORDS[k])))
@@ -763,9 +986,10 @@ def synthesize(
 
     bpm_explicit = bpm is not None
     if bpm is None:
-        m = re.search(r"(\d{2,3})\s*(?:bpm|бпм)", text)
+        # «145 bpm», «145 темп», «темп 145», «145 tempo», «бпм 145»
+        m = re.search(r"(?<!\d)(\d{2,3})\s*(?:bpm|бпм|темп|tempo)", text)
         if not m:
-            m = re.search(r"(?:bpm|темп|tempo)\D{0,3}(\d{2,3})", text)
+            m = re.search(r"(?:bpm|бпм|темп|tempo)\D{0,3}(?<!\d)(\d{2,3})(?!\d)", text)
         if m:
             bpm = max(60, min(200, int(m.group(1))))
             bpm_explicit = True
@@ -805,13 +1029,13 @@ def synthesize(
         chords = "pad"
     else:
         chord_hinted = False
-    if not chord_hinted:
+    if not chord_hinted and genre_key in TOGGLE_CHORDS:
         alts = CHORD_ALTS.get(chords, (chords,))
         chords = alts[seed % len(alts)]
 
     # инструмент мелодии тоже может меняться между вариантами
     melody = genre.melody
-    if melody in ("pluck", "bell") and seed % 2 == 0:
+    if genre_key in TOGGLE_MELODY and melody in ("pluck", "bell") and seed % 2 == 0:
         melody = "bell" if melody == "pluck" else "pluck"
 
     # свинг слегка варьируется от описания
@@ -1134,6 +1358,14 @@ def synthesize(
                     x = _pluck_note(note, 0.24, bright=bass_bright * 1.1, decay=14.0)
                 _place(mix, x, t0, 0.75 * g)
                 bnote, blen = note, 1
+            elif genre.bass == "rock":
+                # рок-бас: ровные восьмые по корню, изредка квинта
+                note = bass_root + (7 if s == 10 and seed % 3 == 0 else 0)
+                x = samplebank.note(bass_set, note, 0.22)
+                if x is None:
+                    x = _pluck_note(note, 0.2, bright=bass_bright, decay=13.0)
+                _place(mix, x, t0, 0.8 * g)
+                bnote, blen = note, 1
             elif genre.bass == "walk":
                 idx = bass_steps.index(s)
                 if qual in ("min", "min7"):
@@ -1177,6 +1409,11 @@ def synthesize(
                 elif melody == "bell":
                     x = _bell_note(note, 1.1, decay=3.2, ratio=bell_ratio, index=bell_index)
                     _place(mix, x, t0, 0.28 * g, pan=0.3 if beat_i % 2 else -0.3)
+                elif melody == "lead":
+                    # синт-лид для синти-вейва
+                    x = _pluck_note(note, max(0.18, mel_dur * step_s + 0.04), bright=pluck_bright * 1.3,
+                                    decay=pluck_decay * 0.9)
+                    _place(mix, x, t0, 0.26 * g, pan=0.2 if beat_i % 2 else -0.2)
                 else:  # cowbell
                     x = _cowbell_note(note, 0.24, decay=20.0)
                     _place(mix, x, t0, 0.36 * g, pan=0.15)
@@ -1235,7 +1472,7 @@ def synthesize(
         used["piano"] = picked["piano"]
     if chords in ("pluck", "stab") or melody == "pluck":
         used["guitar"] = picked["guitar"]
-    if genre.bass in ("house", "funk", "walk"):
+    if genre.bass in ("house", "funk", "walk", "rock"):
         used["bass"] = picked["bass"]
     return BeatInfo(genre_key, genre.title, bpm, float(duration_s), sections_info, arrangement, used)
 
