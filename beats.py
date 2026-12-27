@@ -43,6 +43,43 @@ CHORDS: dict[str, tuple[int, ...]] = {
 MINOR_PROG = ((0, "min7"), (8, "maj7"), (3, "maj7"), (10, "maj7"))
 MAJOR_PROG = ((0, "maj7"), (9, "min7"), (2, "min7"), (7, "dom7"))
 
+# Несколько вариантов аккордовых последовательностей на каждое настроение —
+# чтобы разные описания одного жанра звучали по-разному.
+MINOR_PROGS = (
+    MINOR_PROG,
+    ((0, "min7"), (5, "min7"), (8, "maj7"), (7, "dom7")),
+    ((0, "min7"), (10, "maj7"), (8, "maj7"), (10, "maj7")),
+    ((0, "min"), (8, "maj"), (10, "maj"), (10, "maj")),
+    ((0, "min7"), (3, "maj7"), (8, "maj7"), (7, "min7")),
+)
+MAJOR_PROGS = (
+    MAJOR_PROG,
+    ((0, "maj7"), (5, "maj7"), (9, "min7"), (7, "dom7")),
+    ((0, "maj7"), (7, "dom7"), (9, "min7"), (9, "min7")),
+    ((0, "maj"), (7, "maj"), (9, "min"), (7, "maj")),
+    ((0, "maj7"), (2, "min7"), (4, "min7"), (5, "maj7")),
+)
+
+# Варианты басовых рисунков (шаги в 16-й сетке такта)
+BASS_PATTERNS: dict[str, tuple[tuple[int, ...], ...]] = {
+    "sub": ((0, 8), (0, 6, 10), (0, 3, 8, 11), (0, 10)),
+    "808": ((0, 6, 10), (0, 3, 7, 10), (0, 7, 10), (0, 5, 10)),
+    "house": ((2, 6, 10, 14), (0, 2, 6, 10, 14)),
+    "acid": (tuple(range(16)),),
+    "walk": ((0, 4, 8, 12),),
+    "funk": ((0, 3, 6, 10, 13), (0, 2, 6, 9, 12)),
+}
+
+# Варианты мелодических контуров (индексы нот аккорда)
+ARP_PATTERNS: tuple[tuple[int, ...], ...] = (
+    (0, 1, 2, 1, 2, 0, 1, 2),
+    (0, 2, 1, 2, 0, 1, 2, 1),
+    (2, 1, 0, 1, 2, 0, 2, 1),
+    (0, 1, 2, 3, 2, 1, 2, 0),
+    (0, 0, 2, 1, 2, 0, 1, 2),
+    (1, 2, 0, 2, 1, 0, 2, 1),
+)
+
 
 @dataclass(frozen=True)
 class Genre:
@@ -202,6 +239,23 @@ class BeatInfo:
     duration_s: float
     # [(название секции, начало_сек, конец_сек), ...]; пусто для обычного лупа
     sections: list[tuple[str, float, float]] = field(default_factory=list)
+    # раскладка для картинки: {"prompt": str, "bars": int, "sections": [...], "tracks": [...]}
+    arrangement: dict = field(default_factory=dict)
+
+
+_NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+_CHORD_SUFFIX = {"min": "m", "maj": "", "min7": "m7", "maj7": "maj7", "dom7": "7", "sus4": "sus4"}
+
+
+def note_name(midi: float) -> str:
+    """MIDI-нота → имя (например, 69 → «A4»)."""
+    m = int(round(midi))
+    return f"{_NOTE_NAMES[m % 12]}{m // 12 - 1}"
+
+
+def chord_name(root_midi: float, qual: str) -> str:
+    m = int(round(root_midi))
+    return f"{_NOTE_NAMES[m % 12]}{_CHORD_SUFFIX.get(qual, qual)}"
 
 
 def prompt_seed(prompt: str) -> int:
@@ -226,6 +280,24 @@ def _hits(spec: tuple, bar: int) -> tuple[int, ...]:
     if isinstance(spec[0], (tuple, list)):
         return tuple(spec[bar % len(spec)])
     return tuple(spec)
+
+
+def _vary_hits(rng, hits, pool, add_p: float, drop_p: float) -> tuple[int, ...]:
+    """Случайно добавляет/убирает удар в рисунке — для разнообразия между описаниями."""
+    s = set(hits)
+    if rng.random() < add_p:
+        cands = [x for x in pool if x not in s]
+        if cands:
+            s.add(rng.choice(cands))
+    if rng.random() < drop_p and len(s) > 1:
+        s.discard(rng.choice(sorted(s)))
+    return tuple(sorted(s))
+
+
+def _vary_spec(rng, spec, pool, add_p: float = 0.3, drop_p: float = 0.12) -> tuple:
+    if spec and isinstance(spec[0], (tuple, list)):
+        return tuple(_vary_hits(rng, tuple(b), pool, add_p, drop_p) for b in spec)
+    return _vary_hits(rng, tuple(spec), pool, add_p, drop_p)
 
 
 # ---------- Базовые DSP-примитивы ----------
@@ -461,18 +533,34 @@ def synthesize(
     prog = genre.prog
     chords = genre.chords
 
+    bpm_explicit = bpm is not None
     if bpm is None:
         m = re.search(r"(\d{2,3})\s*(?:bpm|бпм)", text)
         if not m:
             m = re.search(r"(?:bpm|темп|tempo)\D{0,3}(\d{2,3})", text)
-        bpm = max(60, min(200, int(m.group(1)))) if m else genre.bpm
+        if m:
+            bpm = max(60, min(200, int(m.group(1))))
+            bpm_explicit = True
+        else:
+            bpm = genre.bpm
     else:
         bpm = max(60, min(200, int(bpm)))
 
+    if not bpm_explicit:
+        if any(k in text for k in ("быстр", "энергичн", "ускор", "fast")):
+            bpm = min(200, int(round(bpm * 1.12)))
+        elif any(k in text for k in ("медлен", "спокойн", "замедл", "slow")):
+            bpm = max(60, int(round(bpm * 0.88)))
+
+    # настроение → случайная последовательность из набора (разные описания — разная гармония)
     if any(k in text for k in ("груст", "печаль", "меланхол", "мрачн", "темн", "sad", "dark")):
-        prog = MINOR_PROG
+        prog = rng.choice(MINOR_PROGS)
     elif any(k in text for k in ("весел", "радост", "ярк", "счастлив", "happy", "bright", "мажор")):
-        prog = MAJOR_PROG
+        prog = rng.choice(MAJOR_PROGS)
+    elif prog == MINOR_PROG:
+        prog = rng.choice(MINOR_PROGS)
+    elif prog == MAJOR_PROG:
+        prog = rng.choice(MAJOR_PROGS)
 
     if any(k in text for k in ("пианин", "piano", "рояль")):
         chords = "keys"
@@ -480,6 +568,16 @@ def synthesize(
         chords = "pluck"
     elif any(k in text for k in ("синт", "synth", "пэд", "pad")):
         chords = "pad"
+
+    # свинг слегка варьируется от описания
+    swing = genre.swing * (0.85 + 0.35 * rng.random()) if genre.swing else 0.0
+
+    # вариации рисунков ударных, баса и мелодии для каждого описания
+    kick_spec = _vary_spec(rng, genre.kick, (2, 6, 10, 14), 0.30, 0.15)
+    snare_spec = _vary_spec(rng, genre.snare, (7, 15, 2, 10), 0.25, 0.10)
+    hat_spec = _vary_spec(rng, genre.hat, (1, 3, 5, 7, 9, 11, 13, 15), 0.35, 0.0)
+    open_spec = _vary_spec(rng, genre.open_hat, (2, 6, 10, 14), 0.30, 0.15)
+    dense_hats = rng.random() < 0.35
 
     beat_s = 60.0 / bpm
     step_s = beat_s / 4.0
@@ -544,44 +642,50 @@ def synthesize(
     clap_a = _make_clap(nrng)
     human = 0.006 if genre_key in ("lofi", "boombap", "rnb", "jazz") else 0.002
 
+    # раскладка (для картинки и MIDI): события по дорожкам
+    # (шаг старта, длина в шагах, подпись, MIDI-ноты кортежем)
+    arr: dict[str, list[tuple[int, int, str]]] = {
+        "melody": [], "chords": [], "bass": [],
+        "kick": [], "snare": [], "clap": [], "hat": [], "open_hat": [],
+    }
+
     for si in range(total_steps):
         bar = si // 16
         s = si % 16
         fl, g = step_flags(si)
         t0 = si * step_s
-        if genre.swing and (si % 2 == 1):
-            t0 += genre.swing * step_s
+        if swing and (si % 2 == 1):
+            t0 += swing * step_s
         jitter = rng.uniform(-human, human)
-        if s in _hits(genre.kick, bar):
+        if s in _hits(kick_spec, bar):
             _place(mix, kick_a if rng.random() < 0.65 else kick_b, t0 + jitter, 0.95 * g)
-        if fl["snare"] and s in _hits(genre.snare, bar):
+            arr["kick"].append((si, 1, "", (36,)))
+        if fl["snare"] and s in _hits(snare_spec, bar):
             _place(mix, snare_a if rng.random() < 0.7 else snare_b, t0 + jitter, 0.72 * g)
+            arr["snare"].append((si, 1, "", (38,)))
         if s in _hits(genre.clap, bar):
             if fl["clap"]:
                 _place(mix, clap_a, t0 + jitter, 0.6 * g)
+                arr["clap"].append((si, 1, "", (39,)))
         elif fl["fill_clap"] and s in (4, 12):
             # припев: дополнительный клэп на 2 и 4, даже если в жанре его нет
             _place(mix, clap_a, t0 + jitter, 0.5 * g)
-        if fl["hat"] and s in _hits(genre.hat, bar):
+            arr["clap"].append((si, 1, "", (39,)))
+        if fl["hat"] and s in _hits(hat_spec, bar):
             _place(mix, rng.choice(hats), t0 + jitter, 0.42 * g, pan=0.18)
-        elif fl["hat16"] and (s % 2 == 1):
-            # припев: добавляем 16-е хэты для плотности
+            arr["hat"].append((si, 1, "", (42,)))
+        elif (fl["hat16"] or dense_hats) and (s % 2 == 1):
+            # 16-е хэты для плотности (в припеве — всегда, иначе — по настроению бита)
             _place(mix, rng.choice(hats), t0 + jitter, 0.22 * g, pan=0.18)
-        if s in _hits(genre.open_hat, bar):
+            arr["hat"].append((si, 1, "", (42,)))
+        if s in _hits(open_spec, bar):
             _place(mix, open_hat, t0, 0.4 * g, pan=-0.18)
+            arr["open_hat"].append((si, 1, "", (46,)))
 
     # --- аккорды, бас, мелодия
     tonic = (45, 48, 50, 52, 53, 55)[seed % 6]
     chord_steps = genre.chord_bars * 16
-    bass_steps_map = {
-        "sub": (0, 8),
-        "808": (0, 6, 10),
-        "house": (2, 6, 10, 14),
-        "acid": tuple(range(16)),
-        "walk": (0, 4, 8, 12),
-        "funk": (0, 3, 6, 10, 13),
-    }
-    bass_steps = bass_steps_map.get(genre.bass, (0, 8))
+    bass_steps = rng.choice(BASS_PATTERNS.get(genre.bass, ((0, 8),)))
     n_chords = int(math.ceil(total_steps / chord_steps))
 
     for ci in range(n_chords):
@@ -592,6 +696,12 @@ def synthesize(
         dur_s = min(chord_steps * step_s, duration_s - start_s)
         if dur_s <= 0.05:
             continue
+        arr["chords"].append((
+            start_step,
+            min(chord_steps, total_steps - start_step),
+            chord_name(tonic + semis, qual),
+            tuple(chord_notes),
+        ))
 
         if chords == "keys":
             for j, mnote in enumerate(chord_notes):
@@ -618,27 +728,35 @@ def synthesize(
             if s not in bass_steps:
                 continue
             fl, g = step_flags(st)
-            t0 = st * step_s + (genre.swing * step_s if (genre.swing and st % 2 == 1) else 0.0)
+            t0 = st * step_s + (swing * step_s if (swing and st % 2 == 1) else 0.0)
             bass_root = chord_notes[0] - 12
+            bnote: int | None = None
+            blen = 1
             if genre.bass == "sub":
                 dur_b = min(beat_s * 1.8, duration_s - t0)
                 if dur_b > 0.1:
                     _place(mix, _sub_bass(bass_root, dur_b), t0, 0.85 * g)
+                    bnote, blen = bass_root, 2
             elif genre.bass == "808":
                 dur_b = min(beat_s * 1.4, duration_s - t0)
                 if dur_b > 0.1:
                     slide = 2.0 if rng.random() < 0.3 else 0.0
                     _place(mix, _bass_808(bass_root, dur_b, slide_from_semi=slide), t0, 0.8 * g)
+                    bnote, blen = bass_root, 2
             elif genre.bass == "house":
                 note = bass_root + (12 if s == 14 else 0)
                 _place(mix, _pluck_note(note, 0.28, bright=420.0, decay=15.0), t0, 0.8 * g)
+                bnote, blen = note, 1
             elif genre.bass == "acid":
                 pat = (0, 0, 12, 0, 7, 0, 12, 3)
                 off = pat[st % len(pat)]
-                _place(mix, _pluck_note(bass_root + off, 0.16, bright=800.0, decay=13.0), t0, 0.65 * g)
+                note = bass_root + off
+                _place(mix, _pluck_note(note, 0.16, bright=800.0, decay=13.0), t0, 0.65 * g)
+                bnote, blen = note, 1
             elif genre.bass == "funk":
                 note = bass_root + (12 if s == 6 else 0)
                 _place(mix, _pluck_note(note, 0.24, bright=520.0, decay=14.0), t0, 0.75 * g)
+                bnote, blen = note, 1
             elif genre.bass == "walk":
                 idx = bass_steps.index(s)
                 if qual in ("min", "min7"):
@@ -649,10 +767,13 @@ def synthesize(
                 dur_b = min(beat_s * 0.9, duration_s - t0)
                 if dur_b > 0.05:
                     _place(mix, _sub_bass(note, dur_b, decay=3.0), t0, 0.8 * g)
+                    bnote, blen = note, 4
+            if bnote is not None:
+                arr["bass"].append((st, blen, note_name(bnote), (bnote,)))
 
         # --- мелодия / арпеджио (в припеве/бридже/лупе; в куплете и интро — без неё)
         if genre.melody:
-            arp = (0, 1, 2, 1, 2, 0, 1, 2)
+            arp = rng.choice(ARP_PATTERNS)
             for st in range(start_step, min(start_step + chord_steps, total_steps)):
                 if st % 2 != 0:
                     continue
@@ -662,6 +783,7 @@ def synthesize(
                 idx = arp[(st // 2) % len(arp)] % len(chord_notes)
                 note = chord_notes[idx] + 12
                 t0 = st * step_s
+                arr["melody"].append((st, 2, note_name(note), (note,)))
                 if genre.melody == "pluck":
                     x = _pluck_note(note, 0.42, bright=2600.0, decay=10.0)
                     _place(mix, x, t0, 0.30 * g, pan=0.25 if (st // 2) % 2 else -0.25)
@@ -694,7 +816,29 @@ def synthesize(
         mix *= 0.88 / peak
 
     _write_wav(wav_path, mix)
-    return BeatInfo(genre_key, genre.title, bpm, float(duration_s), sections_info)
+
+    arr_sections: list[tuple[str, int, int]] = []
+    if structure:
+        bar0 = 0
+        for name, bars_s in timeline:
+            arr_sections.append((name, bar0, bar0 + bars_s))
+            bar0 += bars_s
+    arrangement = {
+        "prompt": prompt,
+        "bars": int(math.ceil(total_steps / 16)),
+        "sections": arr_sections,
+        "tracks": [
+            {"key": "melody", "name": "Мелодия", "events": arr["melody"]},
+            {"key": "chords", "name": "Аккорды", "events": arr["chords"]},
+            {"key": "bass", "name": "Бас", "events": arr["bass"]},
+            {"key": "kick", "name": "Кик", "events": arr["kick"]},
+            {"key": "snare", "name": "Снейр", "events": arr["snare"]},
+            {"key": "clap", "name": "Клэп", "events": arr["clap"]},
+            {"key": "hat", "name": "Хэт", "events": arr["hat"]},
+            {"key": "open_hat", "name": "Опен-хэт", "events": arr["open_hat"]},
+        ],
+    }
+    return BeatInfo(genre_key, genre.title, bpm, float(duration_s), sections_info, arrangement)
 
 
 def _synth_to_mp3(

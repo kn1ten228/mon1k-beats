@@ -15,8 +15,10 @@ import shutil
 import tempfile
 from pathlib import Path
 
+import arrangement
 import beats
 import db
+import fl_project
 from config import Settings, load_config
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
@@ -147,6 +149,7 @@ def _result_kb(has_sections: bool) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="➖ 8 сек", callback_data="ed:len-"),
             InlineKeyboardButton(text="➕ 8 сек", callback_data="ed:len+"),
         ],
+        [InlineKeyboardButton(text="📦 Проект для FL Studio", callback_data="ed:flp")],
     ]
     if has_sections:
         rows.append([InlineKeyboardButton(text="✂️ Разрезать на секции", callback_data="ed:split")])
@@ -173,7 +176,7 @@ def _structure_kb() -> InlineKeyboardMarkup:
 
 
 async def _render_and_send(uid: int, project: dict, message: Message, prefix: str = "🎧") -> None:
-    """Собирает бит по проекту и отправляет mp3 с кнопками доработки."""
+    """Собирает бит по проекту и отправляет mp3 с кнопками доработки + картинку-раскладку."""
     prompt = project["prompt"]
     structure = tuple(project["structure"]) if project.get("structure") else None
     length_s = int(project.get("length_s") or settings.default_length_s)
@@ -188,6 +191,13 @@ async def _render_and_send(uid: int, project: dict, message: Message, prefix: st
             seed=project.get("seed"),
         )
         audio = beat_path.read_bytes()
+        png_bytes = b""
+        try:
+            png_path = tmpdir / "arrangement.png"
+            arrangement.render(info, png_path)
+            png_bytes = png_path.read_bytes()
+        except Exception:
+            log.exception("Не удалось нарисовать раскладку")
     except beats.BeatError as exc:
         await message.answer(f"Не получилось: {_short(exc)}", reply_markup=MAIN_MENU)
         return
@@ -209,6 +219,55 @@ async def _render_and_send(uid: int, project: dict, message: Message, prefix: st
     except Exception:
         log.exception("Не удалось отправить файл")
         await message.answer("🎧 Бит готов, но не отправился — попробуйте ещё раз.", reply_markup=MAIN_MENU)
+        return
+    if png_bytes:
+        try:
+            await message.answer_photo(
+                BufferedInputFile(png_bytes, filename="arrangement.png"),
+                caption="🖼 Раскладка: дорожки, ноты и секции",
+            )
+        except Exception:
+            log.exception("Не удалось отправить раскладку")
+
+
+async def _send_fl_project(callback: CallbackQuery, project: dict) -> None:
+    """Собирает ZIP-проект для FL Studio: MIDI + mp3 + раскладка + инструкция."""
+    await callback.answer("Собираю проект для FL Studio…")
+    structure = tuple(project["structure"]) if project.get("structure") else None
+    length_s = int(project.get("length_s") or settings.default_length_s)
+    tmpdir = Path(tempfile.mkdtemp(prefix="beatfl_"))
+    try:
+        beat_path, info = await beats.generate_beat(
+            project["prompt"],
+            length_s,
+            tmpdir,
+            structure=structure,
+            bpm=project.get("bpm"),
+            seed=project.get("seed"),
+        )
+        png_bytes: bytes | None
+        try:
+            png_path = tmpdir / "arrangement.png"
+            arrangement.render(info, png_path)
+            png_bytes = png_path.read_bytes()
+        except Exception:
+            log.exception("Не удалось нарисовать раскладку")
+            png_bytes = None
+        zip_path = tmpdir / "mon1k-beats-fl-project.zip"
+        fl_project.build_project_zip(info, beat_path.read_bytes(), png_bytes, zip_path)
+        await callback.message.answer_document(
+            BufferedInputFile(zip_path.read_bytes(), filename="mon1k-beats-fl-project.zip"),
+            caption=(
+                "📦 Проект для FL Studio: <b>mon1k-beats.mid</b> (темп, маркеры секций, дорожки "
+                "Melody/Chords/Bass/барабаны), mp3, картинка раскладки и инструкция в "
+                "<code>ЧИТАЙ.txt</code>.\nРаспакуйте и перетащите .mid в окно FL Studio."
+            ),
+        )
+    except Exception as exc:
+        log.exception("Не удалось собрать проект для FL Studio")
+        await callback.message.answer(f"Не получилось собрать проект: {_short(exc)}", reply_markup=MAIN_MENU)
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 async def _split_sections(callback: CallbackQuery, project: dict) -> None:
@@ -265,7 +324,9 @@ async def _send_help(message: Message) -> None:
         "Пример: «тёплый лоу-фай бит, мягкое пианино, 85 bpm».\n\n"
         "После трека под ним есть кнопки доработки: 🔁 ещё вариант, ⏩/🐢 темп, "
         "🎼 структура (куплет–припев, интро–припев–аутро…), ➕/➖ длина, "
-        "✂️ разрез на секции, чтобы припев/куплет пришли отдельными файлами.\n\n"
+        "✂️ разрез на секции, чтобы припев/куплет пришли отдельными файлами.\n"
+        "Под каждым битом приходит картинка-раскладка (дорожки, ноты, секции), а кнопка "
+        "📦 «Проект для FL Studio» присылает ZIP с MIDI-файлом (открывается в FL Studio), mp3 и инструкцией.\n\n"
         "Команды:\n"
         "/time 40 — длительность бита в секундах (5–120)\n"
         "/status — настройки\n"
@@ -452,11 +513,26 @@ async def on_vocal(message: Message, state: FSMContext) -> None:
             vocal_limit_s=settings.max_vocal_s,
         )
         mix_bytes = out_path.read_bytes()
+        png_bytes = b""
+        try:
+            png_path = tmpdir / "arrangement.png"
+            arrangement.render(info, png_path)
+            png_bytes = png_path.read_bytes()
+        except Exception:
+            log.exception("Не удалось нарисовать раскладку")
         await message.answer_audio(
             BufferedInputFile(mix_bytes, filename="mix.mp3"),
             caption=_beat_caption(f"🎤 Бит с вашим голосом ({int(duration)} сек)", prompt, info),
             reply_markup=MAIN_MENU,
         )
+        if png_bytes:
+            try:
+                await message.answer_photo(
+                    BufferedInputFile(png_bytes, filename="arrangement.png"),
+                    caption="🖼 Раскладка: дорожки, ноты и секции",
+                )
+            except Exception:
+                log.exception("Не удалось отправить раскладку")
     except MixError as exc:
         await message.answer(f"Не получилось: {_short(exc)}", reply_markup=MAIN_MENU)
     except Exception as exc:
@@ -510,6 +586,9 @@ async def on_edit(callback: CallbackQuery, state: FSMContext) -> None:
             project["structure"] = list(preset)
     elif action == "split":
         await _split_sections(callback, project)
+        return
+    elif action == "flp":
+        await _send_fl_project(callback, project)
         return
     else:
         await callback.answer()
