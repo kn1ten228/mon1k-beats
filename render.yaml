@@ -14,20 +14,10 @@
         value: "3.12.10"
       - key: BOT_TOKEN
         sync: false
-      - key: ELEVENLABS_API_KEY
-        sync: false
-      # WEBHOOK_SECRET не задаём: бот сам сгенерирует корректный секрет при старте
-      # (generateValue у Render даёт символы, недопустимые для Telegram).
-      - key: MUSIC_MODEL
-        value: music_v2_5
+      # WEBHOOK_SECRET не задаём: бот сам сгенерирует корректный секрет при старте.
       - key: DEFAULT_LENGTH_S
         value: "30"
-      - key: DAILY_LIMIT_PER_USER
-        value: "5"
-      - key: GLOBAL_DAILY_LIMIT
-        value: "5"
       - key: MAX_VOCAL_S
         value: "120"
       - key: MAX_VOCAL_MB
         value: "20"
-

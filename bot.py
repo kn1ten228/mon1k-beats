@@ -1,21 +1,22 @@
 """Telegram-бот «mon1k beats»: генерация инструментального бита по описанию
-и сведение бита с вашей голосовой записью.
+(процедурный синтез, без нейросетей и внешних API) и сведение бита
+с голосовой записью.
 
 Запуск: python bot.py
-Токен и прочие настройки — в файле .env (см. .env.example).
+Настройки — в файле .env (см. .env.example) или в переменных окружения (Render).
 """
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
 import shutil
 import tempfile
-import html
 from pathlib import Path
 
+import beats
 import db
-import music
-from config import load_config, Settings
+from config import Settings, load_config
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
@@ -42,6 +43,11 @@ log = logging.getLogger("beatbot")
 settings: Settings = load_config()
 router = Router()
 
+GENRES_LIST = (
+    "lo-fi, хип-хоп (бум-бэп), трэп, фонк, хаус, техно, драм-н-бейс, "
+    "реггетон, джаз, эмбиент, поп, r&amp;b"
+)
+
 
 class Flow(StatesGroup):
     waiting_desc_bit = State()
@@ -63,21 +69,7 @@ MAIN_MENU = ReplyKeyboardMarkup(
     resize_keyboard=True,
 )
 
-AUDIO_EXTS = (
-    ".mp3", ".wav", ".m4a", ".ogg", ".opus", ".flac", ".aac", ".mp4", ".webm", ".mp3",
-)
-
-
-def _today() -> str:
-    return db.today()
-
-
-def _user_key(uid: int) -> str | None:
-    return db.get_user_key(uid)
-
-
-def _key_for(uid: int) -> str | None:
-    return db.get_user_key(uid) or settings.elevenlabs_api_key or None
+AUDIO_EXTS = (".mp3", ".wav", ".m4a", ".ogg", ".opus", ".flac", ".aac", ".mp4", ".webm")
 
 
 def _user_length_s(uid: int) -> int:
@@ -85,52 +77,6 @@ def _user_length_s(uid: int) -> int:
         return int(db.get_setting(uid, "length_s", str(settings.default_length_s)) or settings.default_length_s)
     except ValueError:
         return settings.default_length_s
-
-
-def _reserve(uid: int) -> tuple[tuple[str, bool] | None, str | None]:
-    """Проверяет лимиты и резервирует право на генерацию.
-
-    Возвращает ((ключ, общий_ключ?: bool), None) или (None, причина ошибки).
-    """
-    day = _today()
-    own = _user_key(uid)
-    key = own or settings.elevenlabs_api_key
-    shared = own is None
-    if not key:
-        return None, "NO_KEY"
-    if db.get_user_used(day, uid) >= settings.daily_limit:
-        return None, "LIMIT_USER"
-    if shared and settings.global_daily_limit > 0 and db.get_global_used(day) >= settings.global_daily_limit:
-        return None, "LIMIT_GLOBAL"
-    db.inc_user_used(day, uid, 1)
-    if shared and settings.global_daily_limit > 0:
-        db.inc_global_used(day, 1)
-    return (key, shared), None
-
-
-def _release(uid: int, shared: bool) -> None:
-    day = _today()
-    db.inc_user_used(day, uid, -1)
-    if shared and settings.global_daily_limit > 0:
-        db.inc_global_used(day, -1)
-
-
-_ERROR_TEXT = {
-    "NO_KEY": "Ключ ElevenLabs не настроен. Владелец задаёт общий ключ в .env, "
-              "или вы можете указать свой: <code>/key sk_...</code>",
-    "LIMIT_USER": "Дневной счётчик исчерпан ({limit} трек(ов)/сутки). "
-                  "Возвращайтесь завтра или добавьте свой ключ ElevenLabs: <code>/key sk_...</code>",
-    "LIMIT_GLOBAL": "Общий дневной лимит бота исчерпан ({limit} загрузок/сутки на аккаунте ElevenLabs). "
-                    "Можно подключить свой бесплатный ключ: <code>/key sk_...</code>",
-}
-
-
-async def _send_error(message: Message, reason: str) -> None:
-    text = _ERROR_TEXT.get(reason, "Что-то пошло не так.")
-    if "{limit}" in text:
-        limit = settings.daily_limit if reason == "LIMIT_USER" else settings.global_daily_limit
-        text = text.replace("{limit}", str(limit))
-    await message.answer(text, reply_markup=MAIN_MENU)
 
 
 def _short(exc: Exception) -> str:
@@ -150,42 +96,38 @@ def _is_audio(media) -> bool:
     return name.endswith(AUDIO_EXTS)
 
 
+def _beat_caption(prefix: str, prompt: str, info: beats.BeatInfo) -> str:
+    return (
+        f"{prefix}\n"
+        f"<i>{html.escape(info.genre_title)} · {info.bpm} BPM</i>\n"
+        f"{html.escape(prompt[:500])}"
+    )
+
+
 async def _send_status(message: Message) -> None:
     uid = message.from_user.id
     db.ensure_user(uid, message.from_user.username)
-    day = _today()
-    own = _user_key(uid)
-    used = db.get_user_used(day, uid)
-    used_global = db.get_global_used(day)
     length_s = _user_length_s(uid)
     lines = [
-        f"Сегодня использовано: <b>{used}</b> из {settings.daily_limit} трек(ов).",
-        "Ключ: <b>свой</b>, генерации идут через ваш аккаунт ElevenLabs." if own
-        else "Ключ: общий (аккаунт владельца).",
+        "Генерация бесплатная, лимитов нет — биты можно делать сколько угодно.",
+        f"Длительность бита по умолчанию: <b>{length_s}</b> сек. Изменить: /time 40",
+        f"Голосовая запись: до {settings.max_vocal_s} сек и {settings.max_vocal_mb} МБ.",
+        f"Жанры: {GENRES_LIST}.",
     ]
-    if not own and settings.global_daily_limit > 0:
-        lines.append(
-            f"Общий лимит бота на сегодня: <b>{used_global}</b> из {settings.global_daily_limit}."
-        )
-    lines.append("По умолчанию длительность бита: <b>{n}</b> сек. Изменить: /time 40".format(n=length_s))
-    if not own:
-        lines.append("Чтобы подключиться к своему аккаунту: /key sk_...")
-    if not own and settings.elevenlabs_api_key:
-        lines.append("")
-        lines.append("Общий ключ действует для всех без своего ключа.")
     await message.answer("\n".join(lines), reply_markup=MAIN_MENU)
 
 
 async def _send_help(message: Message) -> None:
     await message.answer(
-        "<b>«mon1k beats» — генерация инструментального бита</b>\n\n"
-        "1️⃣ 🎧 <b>Только бит</b> — опишите жанр, настроение и инструменты, получите mp3.\n"
-        "2️⃣ 🎤 <b>Свести вокал с битом</b> — опишите бит, затем пришли голосовое сообщение или аудиофайл с вашей записью. Бот сделает смесь.\n\n"
+        "<b>mon1k beats — генератор инструментальных битов</b>\n\n"
+        "1️⃣ 🎧 <b>Только бит</b> — опишите жанр, настроение и темп, получите mp3.\n"
+        "2️⃣ 🎤 <b>Свести вокал с битом</b> — опишите бит, затем пришлите голосовое сообщение "
+        "или аудиофайл с вашей записью — пришлю готовую смесь.\n\n"
+        f"Жанры: {GENRES_LIST}.\n"
+        "Пример: «тёплый лоу-фай бит, мягкое пианино, 85 bpm».\n\n"
         "Команды:\n"
         "/time 40 — длительность бита в секундах (5–120)\n"
-        "/status — лимиты и настройки\n"
-        "/key sk_... — свой ключ ElevenLabs (свои 5 загрузок/сутки)\n"
-        "/key clear — отключить свой ключ\n"
+        "/status — настройки\n"
         "/reset — сбросить шаг\n"
         "/start — главное меню",
         reply_markup=MAIN_MENU,
@@ -198,8 +140,9 @@ async def cmd_start(message: Message, state: FSMContext) -> None:
     uid = message.from_user.id
     db.ensure_user(uid, message.from_user.username)
     await message.answer(
-        "Привет! Это mon1k beats — я делаю инструментальные биты по вашему описанию и умею сводить их с вашей голосовой записью.\n"
-        "Выберите действие в меню — и начнём.",
+        "Привет! Это mon1k beats — делаю инструментальные биты по вашему описанию "
+        "и умею сводить их с вашей голосовой записью.\n"
+        "Всё бесплатно и без лимитов. Выберите действие в меню — и начнём.",
         reply_markup=MAIN_MENU,
     )
 
@@ -234,36 +177,6 @@ async def cmd_time(message: Message) -> None:
     await message.answer("Напишите: <code>/time 40</code> — длительность в секундах (5–120).", reply_markup=MAIN_MENU)
 
 
-@router.message(Command("key"))
-async def cmd_key(message: Message) -> None:
-    uid = message.from_user.id
-    parts = (message.text or "").split(maxsplit=1)
-    arg = parts[1].strip() if len(parts) == 2 else ""
-    if not arg:
-        await message.answer(
-            "Чтобы подключить свой ключ ElevenLabs:\n<code>/key sk_...</code>\n\n"
-            "Чтобы отключить свой ключ (вернуться к общему): <code>/key clear</code>",
-            reply_markup=MAIN_MENU,
-        )
-        return
-    if arg.lower() in {"clear", "сброс", "удалить", "off"}:
-        db.set_user_key(uid, None, message.from_user.username)
-        await message.answer("Свой ключ удалён, снова используется общий.", reply_markup=MAIN_MENU)
-        return
-    if len(arg) < 20 or " " in arg:
-        await message.answer("Ключ выглядит странно. Получите его на elevenlabs.io (раздел API Keys).", reply_markup=MAIN_MENU)
-        return
-    db.set_user_key(uid, arg, message.from_user.username)
-    try:
-        await message.delete()
-    except Exception:
-        pass
-    await message.answer(
-        "Ключ сохранён. Теперь генерации идут через ваш аккаунт ElevenLabs (свои 5 загрузок/сутки).",
-        reply_markup=MAIN_MENU,
-    )
-
-
 @router.message(Command("reset"))
 async def cmd_reset(message: Message, state: FSMContext) -> None:
     await state.clear()
@@ -283,8 +196,9 @@ async def on_mode_bit(message: Message, state: FSMContext) -> None:
     await state.clear()
     await state.set_state(Flow.waiting_desc_bit)
     await message.answer(
-        "Опишите инструментальный бит: жанр, настроение, инструменты, темп.\n"
-        "Например: <i>тёплый лоу-фай-бит, мягкое пианино, виниловый шум, 85 bpm</i>.\n\n"
+        "Опишите инструментальный бит: жанр, настроение, темп.\n"
+        "Например: <i>тёплый лоу-фай бит, мягкое пианино, 85 bpm</i>.\n"
+        f"Жанры: {GENRES_LIST}.\n\n"
         f"Длительность: <b>{_user_length_s(uid)}</b> сек (меняется командой /time).",
         reply_markup=CANCEL_KB,
     )
@@ -316,58 +230,46 @@ async def on_help(message: Message) -> None:
 @router.message(StateFilter(Flow.waiting_desc_bit), F.text)
 async def on_desc_bit(message: Message, state: FSMContext) -> None:
     prompt = (message.text or "").strip()
-    if len(prompt) < 5:
-        await message.answer("Слишком коротко — опишите бит чуть подробнее (жанр, настроение, инструменты).")
+    if len(prompt) < 3:
+        await message.answer("Слишком коротко — опишите бит чуть подробнее (жанр, настроение, темп).")
         return
     await state.clear()
     uid = message.from_user.id
-    # отправить уточняющее сообщение после резервирования (если нет ключа — укажем)
-    key_shared, error = _reserve(uid)
-    if not key_shared:
-        await _send_error(message, error or "UNKNOWN")
-        return
-    key, shared = key_shared
-    await message.answer(
-        "⏳ Генерирую бит… Обычно это занимает 20–90 секунд.",
-        reply_markup=MAIN_MENU,
-    )
     length_s = _user_length_s(uid)
+    await message.answer("⏳ Собираю бит…", reply_markup=MAIN_MENU)
+    tmpdir = Path(tempfile.mkdtemp(prefix="beatgen_"))
     try:
-        audio = await music.generate_beat(
-            api_key=key,
-            prompt=prompt,
-            length_ms=length_s * 1000,
-            model_id=settings.music_model,
-        )
+        beat_path, info = await beats.generate_beat(prompt, length_s, tmpdir)
+        audio = beat_path.read_bytes()
     except Exception as exc:
-        _release(uid, shared)
         log.exception("Генерация бита не удалась")
-        await message.answer(f"Не получилось сгенерировать бит: {_short(exc)}", reply_markup=MAIN_MENU)
+        await message.answer(f"Не получилось собрать бит: {_short(exc)}", reply_markup=MAIN_MENU)
         return
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
     try:
         await message.answer_audio(
             BufferedInputFile(audio, filename="beat.mp3"),
-            caption=f"🎧 {html.escape(prompt[:900])}",
+            caption=_beat_caption("🎧", prompt, info),
             reply_markup=MAIN_MENU,
         )
     except Exception:
         log.exception("Не удалось отправить файл")
-        await message.answer("🎧 Бит сгенерирован, но не отправился — попробуйте позже.", reply_markup=MAIN_MENU)
+        await message.answer("🎧 Бит готов, но не отправился — попробуйте ещё раз.", reply_markup=MAIN_MENU)
 
 
 @router.message(StateFilter(Flow.waiting_desc_voice), F.text)
 async def on_desc_voice(message: Message, state: FSMContext) -> None:
     prompt = (message.text or "").strip()
-    if len(prompt) < 5:
+    if len(prompt) < 3:
         await message.answer("Слишком коротко — опишите бит чуть подробнее.")
         return
-    uid = message.from_user.id
     await state.set_state(Flow.waiting_vocal)
     await state.update_data(desc=prompt)
     await message.answer(
-        "Шаг 2 из 2. Теперь пришли запись голоса: голосовое сообщение (надиктуйте, а лучше пропеваете) "
-        "или аудиофайл (mp3/m4a/wav/ogg).\n"
-        f"Лимит по длительности: <b>{settings.max_vocal_s}</b> сек — обрезаю до этого.",
+        "Шаг 2 из 2. Теперь пришлите запись голоса: голосовое сообщение или аудиофайл "
+        "(mp3/m4a/wav/ogg).\n"
+        f"Лимит по длительности: <b>{settings.max_vocal_s}</b> сек — обрежу до этого.",
         reply_markup=CANCEL_KB,
     )
 
@@ -379,7 +281,7 @@ async def on_vocal(message: Message, state: FSMContext) -> None:
     prompt = (data.get("desc") or "").strip()
     if not prompt:
         await state.clear()
-        await message.answer("Повторите заново: 🎧 или 🎤 в меню.", reply_markup=MAIN_MENU)
+        await message.answer("Повторите заново: выберите режим в меню.", reply_markup=MAIN_MENU)
         return
     media = message.voice or message.audio or message.document
     if not _is_audio(media):
@@ -395,16 +297,9 @@ async def on_vocal(message: Message, state: FSMContext) -> None:
 
     await state.clear()
     await message.answer(
-        "⏳ Генерирую бит и свожу с вашей записью… Это может занять 1–2 минуты.",
+        "⏳ Собираю бит и свожу с вашей записью…",
         reply_markup=MAIN_MENU,
     )
-    # резервируем квоту
-    key_shared, error = _reserve(uid)
-    if not key_shared:
-        await _send_error(message, error or "UNKNOWN")
-        return
-    key, shared = key_shared
-
     tmpdir = Path(tempfile.mkdtemp(prefix="beatbot_"))
     try:
         vocal_path = tmpdir / "vocal.bin"
@@ -418,18 +313,7 @@ async def on_vocal(message: Message, state: FSMContext) -> None:
                 f"Запись {int(length_voice)} сек — обрежу до {settings.max_vocal_s} сек.",
                 reply_markup=MAIN_MENU,
             )
-        try:
-            beat_audio = await music.generate_beat(
-                api_key=key,
-                prompt=prompt,
-                length_ms=_user_length_s(uid) * 1000,
-                model_id=settings.music_model,
-            )
-        except Exception as exc:
-            _release(uid, shared)
-            raise MixError(f"генерация бита: {_short(exc)}")
-        beat_path = tmpdir / "beat.mp3"
-        beat_path.write_bytes(beat_audio)
+        beat_path, info = await beats.generate_beat(prompt, _user_length_s(uid), tmpdir)
         out_path = tmpdir / "mix.mp3"
         duration = await mix_vocal_with_beat(
             beat_path,
@@ -440,14 +324,12 @@ async def on_vocal(message: Message, state: FSMContext) -> None:
         mix_bytes = out_path.read_bytes()
         await message.answer_audio(
             BufferedInputFile(mix_bytes, filename="mix.mp3"),
-            caption=f"🎤 Бит с вашим голосом ({int(duration)} сек)\n{html.escape(prompt[:400])}",
+            caption=_beat_caption(f"🎤 Бит с вашим голосом ({int(duration)} сек)", prompt, info),
             reply_markup=MAIN_MENU,
         )
     except MixError as exc:
-        _release(uid, shared)
         await message.answer(f"Не получилось: {_short(exc)}", reply_markup=MAIN_MENU)
     except Exception as exc:
-        _release(uid, shared)
         log.exception("Сведение не удалось")
         await message.answer(f"Не получилось: {_short(exc)}", reply_markup=MAIN_MENU)
     finally:

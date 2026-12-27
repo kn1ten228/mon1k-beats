@@ -17,11 +17,7 @@ load_dotenv(BASE_DIR / ".env")
 @dataclass(frozen=True)
 class Settings:
     bot_token: str
-    elevenlabs_api_key: str
-    music_model: str
     default_length_s: int
-    daily_limit: int
-    global_daily_limit: int
     max_vocal_s: int
     max_vocal_mb: int
     db_path: Path
@@ -72,11 +68,7 @@ def load_config(required: bool = True) -> Settings:
         sys.exit(2)
     return Settings(
         bot_token=bot_token,
-        elevenlabs_api_key=(os.getenv("ELEVENLABS_API_KEY") or "").strip(),
-        music_model=(os.getenv("MUSIC_MODEL") or "music_v2_5").strip(),
         default_length_s=_int("DEFAULT_LENGTH_S", 30, 5, 120),
-        daily_limit=_int("DAILY_LIMIT_PER_USER", 5, 1, 100),
-        global_daily_limit=_int("GLOBAL_DAILY_LIMIT", 5, 0, 100),
         max_vocal_s=_int("MAX_VOCAL_S", 120, 10, 600),
         max_vocal_mb=_int("MAX_VOCAL_MB", 20, 1, 100),
         db_path=BASE_DIR / (os.getenv("DB_PATH") or "./data/beatbot.db"),
