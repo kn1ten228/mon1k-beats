@@ -1,0 +1,5 @@
+# Secrets и данные пользователя — в git не попадают
+.env
+data/
+__pycache__/
+*.pyc
