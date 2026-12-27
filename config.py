@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import secrets
 import sys
 from dataclasses import dataclass
@@ -45,10 +46,19 @@ def _webhook_base_url() -> str:
     return url.rstrip("/")
 
 
+_SECRET_ILLEGAL = re.compile(r"[^A-Za-z0-9_-]")
+
+
 def _webhook_secret() -> str:
-    # Секрет проверяет заголовок от Telegram. Если не задан в .env — генерируется
-    # при каждом старте; он заново передаётся в setWebhook, так что это безопасно.
-    return (os.getenv("WEBHOOK_SECRET") or "").strip() or secrets.token_urlsafe(24)
+    # Telegram разрешает в secret_token только A-Z, a-z, 0-9, _ и - (1–256 символов).
+    # Рандомные значения из панелей (например, generateValue у Render) могут содержать
+    # недопустимые символы — чистим их. Если после чистки секрет слишком короткий,
+    # генерируем свой: он заново передаётся в setWebhook при каждом старте.
+    raw = (os.getenv("WEBHOOK_SECRET") or "").strip()
+    cleaned = _SECRET_ILLEGAL.sub("", raw)
+    if len(cleaned) < 16:
+        return secrets.token_urlsafe(24)
+    return cleaned
 
 
 def load_config(required: bool = True) -> Settings:

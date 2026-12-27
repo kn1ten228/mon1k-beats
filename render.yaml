@@ -16,8 +16,8 @@
         sync: false
       - key: ELEVENLABS_API_KEY
         sync: false
-      - key: WEBHOOK_SECRET
-        generateValue: true
+      # WEBHOOK_SECRET не задаём: бот сам сгенерирует корректный секрет при старте
+      # (generateValue у Render даёт символы, недопустимые для Telegram).
       - key: MUSIC_MODEL
         value: music_v2_5
       - key: DEFAULT_LENGTH_S
