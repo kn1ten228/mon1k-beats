@@ -89,3 +89,29 @@ async def mix_vocal_with_beat(
         detail = err.decode(errors="ignore").strip()[-500:]
         raise MixError(f"ffmpeg не смог свести трек: {detail or 'неизвестная ошибка'}")
     return duration
+
+
+async def cut_segment(src: Path, dst: Path, start_s: float, dur_s: float) -> None:
+    """Вырезает из аудиофайла кусок [start_s, start_s + dur_s] в отдельный mp3."""
+    ffmpeg = _require("ffmpeg")
+    cmd = [
+        ffmpeg,
+        "-y",
+        "-hide_banner",
+        "-loglevel", "error",
+        "-ss", f"{max(0.0, start_s):.3f}",
+        "-t", f"{max(0.05, dur_s):.3f}",
+        "-i", str(src),
+        "-c:a", "libmp3lame",
+        "-q:a", "3",
+        str(dst),
+    ]
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    _, err = await proc.communicate()
+    if proc.returncode != 0 or not dst.exists() or dst.stat().st_size == 0:
+        detail = err.decode(errors="ignore").strip()[-500:]
+        raise MixError(f"ffmpeg не смог вырезать секцию: {detail or 'неизвестная ошибка'}")

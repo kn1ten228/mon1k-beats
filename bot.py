@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import json
 import logging
 import shutil
 import tempfile
@@ -26,13 +27,16 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
     BufferedInputFile,
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
     KeyboardButton,
     Message,
     ReplyKeyboardMarkup,
 )
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 from aiohttp import web
-from mixer import MixError, mix_vocal_with_beat, probe_duration
+from mixer import MixError, cut_segment, mix_vocal_with_beat, probe_duration
 
 logging.basicConfig(
     level=logging.INFO,
@@ -96,12 +100,146 @@ def _is_audio(media) -> bool:
     return name.endswith(AUDIO_EXTS)
 
 
+def _fmt_time(sec: float) -> str:
+    sec = int(round(max(0.0, sec)))
+    return f"{sec // 60}:{sec % 60:02d}"
+
+
 def _beat_caption(prefix: str, prompt: str, info: beats.BeatInfo) -> str:
-    return (
-        f"{prefix}\n"
-        f"<i>{html.escape(info.genre_title)} · {info.bpm} BPM</i>\n"
-        f"{html.escape(prompt[:500])}"
-    )
+    parts = [prefix, f"<i>{html.escape(info.genre_title)} · {info.bpm} BPM</i>"]
+    if info.sections:
+        line = " · ".join(
+            f"{_fmt_time(start)} {html.escape(name)}" for name, start, _end in info.sections
+        )
+        parts.append(f"<b>Секции:</b> {line}")
+    parts.append(html.escape(prompt[:400]))
+    return "\n".join(parts)
+
+
+# ---------- Проект трека: сохранение и доработка ----------
+
+def _load_project(uid: int) -> dict | None:
+    raw = db.get_setting(uid, "project")
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(data, dict) or not data.get("prompt"):
+        return None
+    return data
+
+
+def _save_project(uid: int, project: dict) -> None:
+    db.set_setting(uid, "project", json.dumps(project, ensure_ascii=False))
+
+
+def _result_kb(has_sections: bool) -> InlineKeyboardMarkup:
+    rows = [
+        [InlineKeyboardButton(text="🔁 Ещё вариант", callback_data="ed:variant")],
+        [
+            InlineKeyboardButton(text="🐢 −5 BPM", callback_data="ed:bpm-"),
+            InlineKeyboardButton(text="⏩ +5 BPM", callback_data="ed:bpm+"),
+        ],
+        [InlineKeyboardButton(text="🎼 Структура (куплет/припев)", callback_data="ed:struct")],
+        [
+            InlineKeyboardButton(text="➖ 8 сек", callback_data="ed:len-"),
+            InlineKeyboardButton(text="➕ 8 сек", callback_data="ed:len+"),
+        ],
+    ]
+    if has_sections:
+        rows.append([InlineKeyboardButton(text="✂️ Разрезать на секции", callback_data="ed:split")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+STRUCT_LABELS: dict[str, str] = {
+    "loop": "🔁 Луп (без секций)",
+    "abab": "Куплет–припев ×2",
+    "song": "Интро–куплет–припев–куплет–припев–аутро",
+    "ipa": "Интро–припев–аутро",
+    "abcb": "Куплет–припев–бридж–припев",
+    "chorus": "Только припев",
+}
+
+
+def _structure_kb() -> InlineKeyboardMarkup:
+    rows = [
+        [InlineKeyboardButton(text=label, callback_data=f"ed:set:{key}")]
+        for key, label in STRUCT_LABELS.items()
+    ]
+    rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="ed:menu")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def _render_and_send(uid: int, project: dict, message: Message, prefix: str = "🎧") -> None:
+    """Собирает бит по проекту и отправляет mp3 с кнопками доработки."""
+    prompt = project["prompt"]
+    structure = tuple(project["structure"]) if project.get("structure") else None
+    length_s = int(project.get("length_s") or settings.default_length_s)
+    tmpdir = Path(tempfile.mkdtemp(prefix="beatgen_"))
+    try:
+        beat_path, info = await beats.generate_beat(
+            prompt,
+            length_s,
+            tmpdir,
+            structure=structure,
+            bpm=project.get("bpm"),
+            seed=project.get("seed"),
+        )
+        audio = beat_path.read_bytes()
+    except beats.BeatError as exc:
+        await message.answer(f"Не получилось: {_short(exc)}", reply_markup=MAIN_MENU)
+        return
+    except Exception as exc:
+        log.exception("Генерация бита не удалась")
+        await message.answer(f"Не получилось собрать бит: {_short(exc)}", reply_markup=MAIN_MENU)
+        return
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+    project["bpm"] = info.bpm
+    _save_project(uid, project)
+    try:
+        await message.answer_audio(
+            BufferedInputFile(audio, filename="beat.mp3"),
+            caption=_beat_caption(prefix, prompt, info),
+            reply_markup=_result_kb(bool(info.sections)),
+        )
+    except Exception:
+        log.exception("Не удалось отправить файл")
+        await message.answer("🎧 Бит готов, но не отправился — попробуйте ещё раз.", reply_markup=MAIN_MENU)
+
+
+async def _split_sections(callback: CallbackQuery, project: dict) -> None:
+    if not project.get("structure"):
+        await callback.answer("Сначала выберите структуру кнопкой «🎼 Структура».", show_alert=True)
+        return
+    await callback.answer("Режу на секции…")
+    structure = tuple(project["structure"])
+    length_s = int(project.get("length_s") or settings.default_length_s)
+    tmpdir = Path(tempfile.mkdtemp(prefix="beatsplit_"))
+    try:
+        beat_path, info = await beats.generate_beat(
+            project["prompt"],
+            length_s,
+            tmpdir,
+            structure=structure,
+            bpm=project.get("bpm"),
+            seed=project.get("seed"),
+        )
+        for i, (name, start_s, end_s) in enumerate(info.sections, 1):
+            part = tmpdir / f"part_{i}.mp3"
+            await cut_segment(beat_path, part, start_s, end_s - start_s)
+            await callback.message.answer_audio(
+                BufferedInputFile(part.read_bytes(), filename=f"part_{i}.mp3"),
+                caption=f"✂️ <b>{html.escape(name)}</b> — {_fmt_time(start_s)}–{_fmt_time(end_s)}",
+            )
+    except Exception as exc:
+        log.exception("Разрезание на секции не удалось")
+        await callback.message.answer(f"Не получилось разрезать: {_short(exc)}", reply_markup=MAIN_MENU)
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 async def _send_status(message: Message) -> None:
@@ -125,6 +263,9 @@ async def _send_help(message: Message) -> None:
         "или аудиофайл с вашей записью — пришлю готовую смесь.\n\n"
         f"Жанры: {GENRES_LIST}.\n"
         "Пример: «тёплый лоу-фай бит, мягкое пианино, 85 bpm».\n\n"
+        "После трека под ним есть кнопки доработки: 🔁 ещё вариант, ⏩/🐢 темп, "
+        "🎼 структура (куплет–припев, интро–припев–аутро…), ➕/➖ длина, "
+        "✂️ разрез на секции, чтобы припев/куплет пришли отдельными файлами.\n\n"
         "Команды:\n"
         "/time 40 — длительность бита в секундах (5–120)\n"
         "/status — настройки\n"
@@ -237,25 +378,14 @@ async def on_desc_bit(message: Message, state: FSMContext) -> None:
     uid = message.from_user.id
     length_s = _user_length_s(uid)
     await message.answer("⏳ Собираю бит…", reply_markup=MAIN_MENU)
-    tmpdir = Path(tempfile.mkdtemp(prefix="beatgen_"))
-    try:
-        beat_path, info = await beats.generate_beat(prompt, length_s, tmpdir)
-        audio = beat_path.read_bytes()
-    except Exception as exc:
-        log.exception("Генерация бита не удалась")
-        await message.answer(f"Не получилось собрать бит: {_short(exc)}", reply_markup=MAIN_MENU)
-        return
-    finally:
-        shutil.rmtree(tmpdir, ignore_errors=True)
-    try:
-        await message.answer_audio(
-            BufferedInputFile(audio, filename="beat.mp3"),
-            caption=_beat_caption("🎧", prompt, info),
-            reply_markup=MAIN_MENU,
-        )
-    except Exception:
-        log.exception("Не удалось отправить файл")
-        await message.answer("🎧 Бит готов, но не отправился — попробуйте ещё раз.", reply_markup=MAIN_MENU)
+    project = {
+        "prompt": prompt,
+        "seed": beats.prompt_seed(prompt),
+        "bpm": None,
+        "structure": None,
+        "length_s": length_s,
+    }
+    await _render_and_send(uid, project, message)
 
 
 @router.message(StateFilter(Flow.waiting_desc_voice), F.text)
@@ -334,6 +464,60 @@ async def on_vocal(message: Message, state: FSMContext) -> None:
         await message.answer(f"Не получилось: {_short(exc)}", reply_markup=MAIN_MENU)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+@router.callback_query(F.data.startswith("ed:"))
+async def on_edit(callback: CallbackQuery, state: FSMContext) -> None:
+    uid = callback.from_user.id
+    project = _load_project(uid)
+    if not project:
+        await callback.answer("Сначала сделайте бит: /start → 🎧 Только бит", show_alert=True)
+        return
+    action = callback.data[3:]
+
+    if action == "struct":
+        await callback.message.edit_reply_markup(reply_markup=_structure_kb())
+        await callback.answer()
+        return
+    if action == "menu":
+        await callback.message.edit_reply_markup(reply_markup=_result_kb(bool(project.get("structure"))))
+        await callback.answer()
+        return
+
+    if action == "variant":
+        project["seed"] = int(project.get("seed") or 0) + 1
+    elif action in ("bpm+", "bpm-"):
+        cur = int(project.get("bpm") or 100)
+        project["bpm"] = min(200, cur + 5) if action == "bpm+" else max(60, cur - 5)
+    elif action in ("len+", "len-"):
+        if project.get("structure"):
+            await callback.answer(
+                "Длина задаётся секциями. Выберите «🔁 Луп», чтобы менять длину вручную.",
+                show_alert=True,
+            )
+            return
+        cur = int(project.get("length_s") or settings.default_length_s)
+        project["length_s"] = min(120, cur + 8) if action == "len+" else max(5, cur - 8)
+    elif action.startswith("set:"):
+        key = action.split(":", 1)[1]
+        if key == "loop":
+            project["structure"] = None
+        else:
+            preset = beats.STRUCTURE_PRESETS.get(key)
+            if not preset:
+                await callback.answer()
+                return
+            project["structure"] = list(preset)
+    elif action == "split":
+        await _split_sections(callback, project)
+        return
+    else:
+        await callback.answer()
+        return
+
+    await callback.answer("Пересобираю…")
+    _save_project(uid, project)
+    await _render_and_send(uid, project, callback.message)
 
 
 @router.message()

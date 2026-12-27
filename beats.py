@@ -13,7 +13,7 @@ import re
 import shutil
 import subprocess
 import wave
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -164,12 +164,49 @@ GENRE_KEYWORDS: dict[str, tuple[str, ...]] = {
 }
 
 
+# ---------- Структура трека (секции) ----------
+
+SECTION_BARS: dict[str, int] = {
+    "интро": 4,
+    "куплет": 8,
+    "припев": 8,
+    "бридж": 4,
+    "аутро": 4,
+}
+
+# Пресеты структуры: ключ → последовательность секций
+STRUCTURE_PRESETS: dict[str, tuple[str, ...]] = {
+    "abab": ("куплет", "припев", "куплет", "припев"),
+    "song": ("интро", "куплет", "припев", "куплет", "припев", "аутро"),
+    "ipa": ("интро", "припев", "аутро"),
+    "abcb": ("куплет", "припев", "бридж", "припев"),
+    "chorus": ("припев",),
+}
+
+# Чем отличаются секции: какие партии играют и общая громкость
+SECTION_FLAGS: dict[str | None, dict] = {
+    None:     {"snare": True,  "clap": True,  "hat": True, "hat16": False, "melody": True,  "fill_clap": False, "fade": False, "gain": 1.0},
+    "интро":  {"snare": False, "clap": False, "hat": True, "hat16": False, "melody": False, "fill_clap": False, "fade": False, "gain": 0.9},
+    "куплет": {"snare": True,  "clap": True,  "hat": True, "hat16": False, "melody": False, "fill_clap": False, "fade": False, "gain": 1.0},
+    "припев": {"snare": True,  "clap": True,  "hat": True, "hat16": True,  "melody": True,  "fill_clap": True,  "fade": False, "gain": 1.05},
+    "бридж":  {"snare": False, "clap": False, "hat": True, "hat16": False, "melody": True,  "fill_clap": False, "fade": False, "gain": 0.95},
+    "аутро":  {"snare": False, "clap": False, "hat": True, "hat16": False, "melody": False, "fill_clap": False, "fade": True,  "gain": 0.95},
+}
+
+
 @dataclass
 class BeatInfo:
     genre: str
     genre_title: str
     bpm: int
     duration_s: float
+    # [(название секции, начало_сек, конец_сек), ...]; пусто для обычного лупа
+    sections: list[tuple[str, float, float]] = field(default_factory=list)
+
+
+def prompt_seed(prompt: str) -> int:
+    """Детерминированный сид из текста описания."""
+    return int(hashlib.sha256((prompt or "beat").encode("utf-8")).hexdigest()[:8], 16)
 
 
 def _pick_genre(text: str) -> str:
@@ -396,23 +433,41 @@ def _to_mp3(wav: Path, mp3: Path) -> None:
 
 # ---------- Главная функция синтеза ----------
 
-def synthesize(prompt: str, duration_s: float, wav_path: Path) -> BeatInfo:
+def synthesize(
+    prompt: str,
+    duration_s: float,
+    wav_path: Path,
+    *,
+    structure: tuple[str, ...] | None = None,
+    bpm: int | None = None,
+    seed: int | None = None,
+) -> BeatInfo:
+    """Синтезирует бит.
+
+    structure — последовательность секций, например ("интро", "куплет", "припев", "аутро");
+    если не задана — обычный луп на duration_s секунд.
+    bpm — принудительный темп (если None, берётся из описания или жанра).
+    seed — сид вариации (если None, считается из текста описания).
+    """
     text = (prompt or "").lower().replace("ё", "е")
-    seed = int(hashlib.sha256((prompt or "beat").encode("utf-8")).hexdigest()[:8], 16)
+    if seed is None:
+        seed = prompt_seed(prompt)
+    seed = int(seed)
     rng = random.Random(seed)
     nrng = np.random.default_rng(seed)
 
     genre_key = _pick_genre(text)
     genre = GENRES[genre_key]
-    bpm = genre.bpm
     prog = genre.prog
     chords = genre.chords
 
-    m = re.search(r"(\d{2,3})\s*(?:bpm|бпм)", text)
-    if not m:
-        m = re.search(r"(?:bpm|темп|tempo)\D{0,3}(\d{2,3})", text)
-    if m:
-        bpm = max(60, min(200, int(m.group(1))))
+    if bpm is None:
+        m = re.search(r"(\d{2,3})\s*(?:bpm|бпм)", text)
+        if not m:
+            m = re.search(r"(?:bpm|темп|tempo)\D{0,3}(\d{2,3})", text)
+        bpm = max(60, min(200, int(m.group(1)))) if m else genre.bpm
+    else:
+        bpm = max(60, min(200, int(bpm)))
 
     if any(k in text for k in ("груст", "печаль", "меланхол", "мрачн", "темн", "sad", "dark")):
         prog = MINOR_PROG
@@ -428,9 +483,56 @@ def synthesize(prompt: str, duration_s: float, wav_path: Path) -> BeatInfo:
 
     beat_s = 60.0 / bpm
     step_s = beat_s / 4.0
-    total_steps = max(16, int(math.ceil(duration_s / step_s)))
+    bar_s = beat_s * 4.0
+
+    # --- таймлайн: либо луп на duration_s, либо секции (куплет/припев/…)
+    timeline: list[tuple[str | None, int]] = []
+    sections_info: list[tuple[str, float, float]] = []
+    if structure:
+        for name in structure:
+            timeline.append((name, SECTION_BARS.get(name, 8)))
+        total_s = sum(b for _, b in timeline) * bar_s
+        if total_s > 120.0:
+            raise BeatError(
+                f"Структура слишком длинная ({int(round(total_s))} сек при {bpm} BPM, максимум 120). "
+                "Уменьшите темп или выберите структуру покороче."
+            )
+        duration_s = total_s
+        total_steps = sum(b for _, b in timeline) * 16
+        t = 0.0
+        for name, bars in timeline:
+            d = bars * 16 * step_s
+            sections_info.append((name, t, t + d))
+            t += d
+    else:
+        total_steps = max(16, int(math.ceil(duration_s / step_s)))
+        timeline.append((None, int(math.ceil(total_steps / 16))))
+
     n_total = int(round(duration_s * SR))
     mix = np.zeros((2, n_total), dtype=np.float32)
+
+    # для каждого шага: какая секция, позиция внутри неё и её длина
+    sec_of: list[str | None] = []
+    pos_of: list[int] = []
+    seclen_of: list[int] = []
+    for name, bars in timeline:
+        nsteps = bars * 16
+        for i in range(nsteps):
+            sec_of.append(name)
+            pos_of.append(i)
+            seclen_of.append(nsteps)
+    sec_of = sec_of[:total_steps]
+    pos_of = pos_of[:total_steps]
+    seclen_of = seclen_of[:total_steps]
+
+    def step_flags(si: int) -> tuple[dict, float]:
+        name = sec_of[si]
+        fl = SECTION_FLAGS.get(name, SECTION_FLAGS[None])
+        g = fl["gain"]
+        if fl["fade"]:
+            n = max(1, seclen_of[si] - 1)
+            g *= max(0.25, 1.0 - 0.75 * (pos_of[si] / n))
+        return fl, g
 
     # --- ударные
     kick_a = _make_kick(nrng)
@@ -445,20 +547,28 @@ def synthesize(prompt: str, duration_s: float, wav_path: Path) -> BeatInfo:
     for si in range(total_steps):
         bar = si // 16
         s = si % 16
+        fl, g = step_flags(si)
         t0 = si * step_s
         if genre.swing and (si % 2 == 1):
             t0 += genre.swing * step_s
         jitter = rng.uniform(-human, human)
         if s in _hits(genre.kick, bar):
-            _place(mix, kick_a if rng.random() < 0.65 else kick_b, t0 + jitter, 0.95)
-        if s in _hits(genre.snare, bar):
-            _place(mix, snare_a if rng.random() < 0.7 else snare_b, t0 + jitter, 0.72)
+            _place(mix, kick_a if rng.random() < 0.65 else kick_b, t0 + jitter, 0.95 * g)
+        if fl["snare"] and s in _hits(genre.snare, bar):
+            _place(mix, snare_a if rng.random() < 0.7 else snare_b, t0 + jitter, 0.72 * g)
         if s in _hits(genre.clap, bar):
-            _place(mix, clap_a, t0 + jitter, 0.6)
-        if s in _hits(genre.hat, bar):
-            _place(mix, rng.choice(hats), t0 + jitter, 0.42, pan=0.18)
+            if fl["clap"]:
+                _place(mix, clap_a, t0 + jitter, 0.6 * g)
+        elif fl["fill_clap"] and s in (4, 12):
+            # припев: дополнительный клэп на 2 и 4, даже если в жанре его нет
+            _place(mix, clap_a, t0 + jitter, 0.5 * g)
+        if fl["hat"] and s in _hits(genre.hat, bar):
+            _place(mix, rng.choice(hats), t0 + jitter, 0.42 * g, pan=0.18)
+        elif fl["hat16"] and (s % 2 == 1):
+            # припев: добавляем 16-е хэты для плотности
+            _place(mix, rng.choice(hats), t0 + jitter, 0.22 * g, pan=0.18)
         if s in _hits(genre.open_hat, bar):
-            _place(mix, open_hat, t0, 0.4, pan=-0.18)
+            _place(mix, open_hat, t0, 0.4 * g, pan=-0.18)
 
     # --- аккорды, бас, мелодия
     tonic = (45, 48, 50, 52, 53, 55)[seed % 6]
@@ -507,27 +617,28 @@ def synthesize(prompt: str, duration_s: float, wav_path: Path) -> BeatInfo:
             s = st % 16
             if s not in bass_steps:
                 continue
+            fl, g = step_flags(st)
             t0 = st * step_s + (genre.swing * step_s if (genre.swing and st % 2 == 1) else 0.0)
             bass_root = chord_notes[0] - 12
             if genre.bass == "sub":
                 dur_b = min(beat_s * 1.8, duration_s - t0)
                 if dur_b > 0.1:
-                    _place(mix, _sub_bass(bass_root, dur_b), t0, 0.85)
+                    _place(mix, _sub_bass(bass_root, dur_b), t0, 0.85 * g)
             elif genre.bass == "808":
                 dur_b = min(beat_s * 1.4, duration_s - t0)
                 if dur_b > 0.1:
                     slide = 2.0 if rng.random() < 0.3 else 0.0
-                    _place(mix, _bass_808(bass_root, dur_b, slide_from_semi=slide), t0, 0.8)
+                    _place(mix, _bass_808(bass_root, dur_b, slide_from_semi=slide), t0, 0.8 * g)
             elif genre.bass == "house":
                 note = bass_root + (12 if s == 14 else 0)
-                _place(mix, _pluck_note(note, 0.28, bright=420.0, decay=15.0), t0, 0.8)
+                _place(mix, _pluck_note(note, 0.28, bright=420.0, decay=15.0), t0, 0.8 * g)
             elif genre.bass == "acid":
                 pat = (0, 0, 12, 0, 7, 0, 12, 3)
                 off = pat[st % len(pat)]
-                _place(mix, _pluck_note(bass_root + off, 0.16, bright=800.0, decay=13.0), t0, 0.65)
+                _place(mix, _pluck_note(bass_root + off, 0.16, bright=800.0, decay=13.0), t0, 0.65 * g)
             elif genre.bass == "funk":
                 note = bass_root + (12 if s == 6 else 0)
-                _place(mix, _pluck_note(note, 0.24, bright=520.0, decay=14.0), t0, 0.75)
+                _place(mix, _pluck_note(note, 0.24, bright=520.0, decay=14.0), t0, 0.75 * g)
             elif genre.bass == "walk":
                 idx = bass_steps.index(s)
                 if qual in ("min", "min7"):
@@ -537,26 +648,29 @@ def synthesize(prompt: str, duration_s: float, wav_path: Path) -> BeatInfo:
                 note = bass_root + offs[idx % 4]
                 dur_b = min(beat_s * 0.9, duration_s - t0)
                 if dur_b > 0.05:
-                    _place(mix, _sub_bass(note, dur_b, decay=3.0), t0, 0.8)
+                    _place(mix, _sub_bass(note, dur_b, decay=3.0), t0, 0.8 * g)
 
-        # --- мелодия / арпеджио
+        # --- мелодия / арпеджио (в припеве/бридже/лупе; в куплете и интро — без неё)
         if genre.melody:
             arp = (0, 1, 2, 1, 2, 0, 1, 2)
             for st in range(start_step, min(start_step + chord_steps, total_steps)):
                 if st % 2 != 0:
+                    continue
+                fl, g = step_flags(st)
+                if not fl["melody"]:
                     continue
                 idx = arp[(st // 2) % len(arp)] % len(chord_notes)
                 note = chord_notes[idx] + 12
                 t0 = st * step_s
                 if genre.melody == "pluck":
                     x = _pluck_note(note, 0.42, bright=2600.0, decay=10.0)
-                    _place(mix, x, t0, 0.30, pan=0.25 if (st // 2) % 2 else -0.25)
+                    _place(mix, x, t0, 0.30 * g, pan=0.25 if (st // 2) % 2 else -0.25)
                 elif genre.melody == "bell":
                     x = _bell_note(note, 1.1, decay=3.2)
-                    _place(mix, x, t0, 0.28, pan=0.3 if (st // 2) % 2 else -0.3)
+                    _place(mix, x, t0, 0.28 * g, pan=0.3 if (st // 2) % 2 else -0.3)
                 else:  # cowbell
                     x = _cowbell_note(note, 0.24, decay=20.0)
-                    _place(mix, x, t0, 0.36, pan=0.15)
+                    _place(mix, x, t0, 0.36 * g, pan=0.15)
 
     # --- винил (треск и шипение)
     if genre.vinyl:
@@ -580,11 +694,20 @@ def synthesize(prompt: str, duration_s: float, wav_path: Path) -> BeatInfo:
         mix *= 0.88 / peak
 
     _write_wav(wav_path, mix)
-    return BeatInfo(genre_key, genre.title, bpm, float(duration_s))
+    return BeatInfo(genre_key, genre.title, bpm, float(duration_s), sections_info)
 
 
-def _synth_to_mp3(prompt: str, duration_s: float, wav_path: Path, mp3_path: Path) -> BeatInfo:
-    info = synthesize(prompt, duration_s, wav_path)
+def _synth_to_mp3(
+    prompt: str,
+    duration_s: float,
+    wav_path: Path,
+    mp3_path: Path,
+    *,
+    structure: tuple[str, ...] | None = None,
+    bpm: int | None = None,
+    seed: int | None = None,
+) -> BeatInfo:
+    info = synthesize(prompt, duration_s, wav_path, structure=structure, bpm=bpm, seed=seed)
     _to_mp3(wav_path, mp3_path)
     try:
         wav_path.unlink()
@@ -593,10 +716,21 @@ def _synth_to_mp3(prompt: str, duration_s: float, wav_path: Path, mp3_path: Path
     return info
 
 
-async def generate_beat(prompt: str, duration_s: int, workdir: Path) -> tuple[Path, BeatInfo]:
+async def generate_beat(
+    prompt: str,
+    duration_s: int,
+    workdir: Path,
+    *,
+    structure: tuple[str, ...] | None = None,
+    bpm: int | None = None,
+    seed: int | None = None,
+) -> tuple[Path, BeatInfo]:
     """Собирает бит в workdir/beat.mp3. Возвращает (путь к mp3, информация о бите)."""
     duration_s = max(5, min(120, int(duration_s)))
     wav_path = workdir / "beat.wav"
     mp3_path = workdir / "beat.mp3"
-    info = await asyncio.to_thread(_synth_to_mp3, prompt, float(duration_s), wav_path, mp3_path)
+    info = await asyncio.to_thread(
+        _synth_to_mp3, prompt, float(duration_s), wav_path, mp3_path,
+        structure=structure, bpm=bpm, seed=seed,
+    )
     return mp3_path, info
