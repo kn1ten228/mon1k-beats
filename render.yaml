@@ -1,0 +1,33 @@
+﻿services:
+  - type: web
+    name: mon1k-beats
+    runtime: python
+    plan: free
+    region: frankfurt
+    # Сборка: зависимости + статический ffmpeg/ffprobe в папку bin/ (нужен для сведения голоса).
+    # На локальном ПК этот шаг не нужен — там используется ffmpeg из PATH.
+    buildCommand: pip install -r requirements.txt && curl -fsSL https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz | tar -xJ && mkdir -p bin && cp ffmpeg-*/bin/ffmpeg ffmpeg-*/bin/ffprobe bin/ && chmod +x bin/ffmpeg bin/ffprobe
+    startCommand: python bot.py
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.10"
+      - key: BOT_TOKEN
+        sync: false
+      - key: ELEVENLABS_API_KEY
+        sync: false
+      - key: WEBHOOK_SECRET
+        generateValue: true
+      - key: MUSIC_MODEL
+        value: music_v2_5
+      - key: DEFAULT_LENGTH_S
+        value: "30"
+      - key: DAILY_LIMIT_PER_USER
+        value: "5"
+      - key: GLOBAL_DAILY_LIMIT
+        value: "5"
+      - key: MAX_VOCAL_S
+        value: "120"
+      - key: MAX_VOCAL_MB
+        value: "20"
+
